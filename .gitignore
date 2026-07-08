@@ -1,0 +1,16 @@
+# PlatformIO: Loại bỏ thư mục biên dịch và thư viện tải về
+.pio/
+.clang_complete
+.gcc-flags.json
+.tags
+
+# VS Code: Loại bỏ database gợi ý code và cấu hình cá nhân
+.vscode/.browse.c_cpp.db*
+.vscode/ipch/
+.vscode/c_cpp_properties.json
+.vscode/launch.json
+.vscode/cmake-variants.json
+
+# Hệ điều hành (nếu có)
+.DS_Store
+Thumbs.db
