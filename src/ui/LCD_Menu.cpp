@@ -1,8 +1,9 @@
 #include "ui/LCD_Menu.h"
 #include "config/global_sync.h"
+#include "behavior/Auto_PID_Tune.h"
+#include "behavior/Auton_Manager.h"
 #include "NavMap.h"
 
-// --- ĐỊNH NGHĨA CÁC CONSTANTS PHÂN TRANG MENU ---
 #define LCD_COLS         20
 #define VISIBLE_ROWS      3
 #define MONITOR_PAGES     5
@@ -16,9 +17,10 @@ const char* mainMenuItems[] = {
   "5.Status",
   "6.Auto PID Calib",
   "7.Robot thi dau",
-  "8.Dung robot"
+  "8.Dung robot",
+  "9.Kiem tra Nut & IO"
 };
-const int MAIN_MENU_COUNT = 8;
+const int MAIN_MENU_COUNT = 9;
 
 const char* autoMenuItems[] = {
   "Do line",
@@ -28,34 +30,47 @@ const char* autoMenuItems[] = {
 };
 const int AUTO_MENU_COUNT = 4;
 
-const ParamDef paramDefs[] = {
-  {"KP Motor",      0},
-  {"KI Motor",      0},
-  {"KD Motor",      0},
-  {"KP Line",       0},
-  {"KD Line",       0},
-  {"Base Speed",    1},
-  {"Max Speed",     1},
-  {"Obs Thresh mm", 1},
-  {"Line Thresh",   1},
-};
-const int PARAM_MENU_COUNT = 9;
-
 const char* calibMenuItems[] = {
   "1. Calib Line Auto", 
   "2. Calib MPU Zero",
-  "3. Xem du lieu calib"
+  "3. Xem du lieu calib",
+  "4. Luu Vi Tri Pole", 
+  "5. Luu Vi Tri Box",  
+  "6. Luu Vi Tri Buc"   
 };
-const int CALIB_MENU_COUNT = 3;
+const int CALIB_MENU_COUNT = 6;
 
-// --- BIẾN CHỈ MỤC TRẠNG THÁI MENU CỤC BỘ (ENCAPSULATED) ---
-static int menuIndex   = 0;
-static int subIndex    = 0;
-static int editIndex   = 0;
-static int monitorPage = 0;
-static int statusPage  = 0;
+const ParamDef paramDefs[] = {
+  {"KP Motor",        0}, // 0
+  {"KI Motor",        0}, // 1
+  {"KD Motor",        0}, // 2
+  {"KP Line",         0}, // 3
+  {"KD Line",         0}, // 4
+  {"Base Speed",      1}, // 5
+  {"Max Speed",       1}, // 6
+  {"Obs Thresh mm",   1}, // 7
+  {"White Calib",     1}, // 8
+  {"Black Calib",     1}, // 9
+  {"Stop Pole mm",    1}, // 10
+  {"Stop Recv mm",    1}, // 11
+  {"Keep Buc mm",     1}, // 12
+  {"Recv Time sec",   1}, // 13
+  {"Rulo Speed",      1}, // 14
+  {"Straight Time s", 1}, // 15
+  {"Thong so Test 2", 1}  // 16: Menu vào điều chỉnh 19 Step Test 2
+};
+const int PARAM_MENU_COUNT = 17;
 
-// --- HÀM TRUY CẬP THAM SỐ PHỤ TRỢ ---
+static int menuIndex      = 0;
+static int subIndex       = 0;
+static int editIndex      = 0;
+static int assignSubIndex = 0; 
+static int monitorPage    = 0;
+static int statusPage     = 0;
+
+static int test2StepSelected = 0; // Step đang chọn (0 -> 18)
+static int test2FieldEdit    = 0; // 0: Toc do, 1: Thoi gian
+
 static float* getParamFloatPtr(int idx) {
   switch(idx){
     case 0: return &params.kp;
@@ -72,21 +87,43 @@ static int getParamInt(int idx) {
     case 5: return params.baseSpeed;
     case 6: return params.maxSpeed;
     case 7: return (int)params.obstacleThresh;
-    case 8: return (int)params.lineThresh;
+    case 8: return params.whiteCalib;
+    case 9: return params.blackCalib;
+    case 10: return (int)params.stopPoleDist;
+    case 11: return (int)params.stopReceiveDist;
+    case 12: return (int)params.bucKeepDist;
+    case 13: return (int)params.receiveTimeSec;
+    case 14: return params.ruloSpeed;
+    case 15: return (int)params.straightTimeSec;
     default: return 0;
   }
 }
 
 static void setParamInt(int idx, int v) {
   switch(idx){
-    case 5: params.baseSpeed      = constrain(v,0,255); break;
-    case 6: params.maxSpeed       = constrain(v,0,255); break;
-    case 7: params.obstacleThresh = (uint16_t)constrain(v,50,5000); break;
-    case 8: params.lineThresh     = (uint16_t)constrain(v,50,1023); break;
+    case 5: params.baseSpeed      = constrain(v, 0, 255); break;
+    case 6: params.maxSpeed       = constrain(v, 0, 255); break;
+    case 7: params.obstacleThresh = (uint16_t)constrain(v, 50, 5000); break;
+    case 8: 
+      params.whiteCalib = constrain(v, 0, 1023);
+      params.lineThresh = (params.whiteCalib + params.blackCalib) / 2;
+      sendToMega("$SET_LINE,0,0," + String(params.lineThresh));
+      break;
+    case 9: 
+      params.blackCalib = constrain(v, 0, 1023);
+      params.lineThresh = (params.whiteCalib + params.blackCalib) / 2;
+      sendToMega("$SET_LINE,0,0," + String(params.lineThresh));
+      break;
+    case 10: params.stopPoleDist    = (uint16_t)constrain(v, 20, 1000); break;
+    case 11: params.stopReceiveDist = (uint16_t)constrain(v, 20, 1000); break;
+    case 12: params.bucKeepDist     = (uint16_t)constrain(v, 20, 1000); break;
+    case 13: params.receiveTimeSec  = (uint16_t)constrain(v, 1, 60); break;
+    case 14: params.ruloSpeed       = constrain(v, -255, 255); break; // Dải PWM trực tiếp -255..255
+    case 15: params.straightTimeSec = (uint16_t)constrain(v, 1, 60); break;
   }
 }
 
-static String getLineStr(uint16_t lineVal) {
+String getLineStr(uint16_t lineVal) {
   String s = "";
   for (int i = 7; i >= 0; i--) {
     s += ((lineVal >> i) & 1) ? "1" : "0";
@@ -94,7 +131,15 @@ static String getLineStr(uint16_t lineVal) {
   return s;
 }
 
-// --- GIẢI THUẬT CUỘN CHỮ NGANG TỰ ĐỘNG (MARQUEE SCROLLER) ---
+static String get4BitBinGroupStr(uint8_t byteVal) {
+  String s = "";
+  for (int i = 7; i >= 0; i--) {
+    s += ((byteVal >> i) & 1) ? "1" : "0";
+    if (i == 4) s += " ";
+  }
+  return s;
+}
+
 String formatLcdLine(String itemText, bool isSelected, int maxWidth) {
   if (!isSelected) {
     if ((int)itemText.length() > maxWidth) {
@@ -124,7 +169,6 @@ String formatLcdLine(String itemText, bool isSelected, int maxWidth) {
   return scrolled;
 }
 
-// --- VẼ DÒNG LCD ĐỒN SÁT CHỮ CHỐNG TRÀN ---
 void lcdLine(int row, String s) {
   while((int)s.length() < 20) {
     s += " ";
@@ -149,14 +193,19 @@ void displayListMenu(const char** items, int count, int selected, const char* ti
   }
 }
 
-// --- MÁY TRẠNG THÁI XỬ LÝ ĐẦU VÀO ĐIỀU HƯỚNG ---
 void handleMenuInput(int delta) {
   bool up  = (delta < 0);
   bool dn  = (delta > 0);
   bool sel = btnShortPress;
   bool bk  = btnLongPress;
 
-  if (delta==0 && !sel && !bk) return;
+  if (comp.state == COMP_RUNNING) {
+    if (auton_handleInput(delta, sel, bk)) {
+      return;
+    }
+  }
+
+  if (delta == 0 && !sel && !bk) return;
 
   switch(menuState) {
     case MENU_MAIN:
@@ -171,6 +220,13 @@ void handleMenuInput(int delta) {
         else if(menuIndex == 5) { calib_begin(); menuState = MENU_AUTO_CALIB; } 
         else if(menuIndex == 6) { activeCompProgram = 0; menuState = MENU_COMP; } 
         else if(menuIndex == 7) { cmdStop(); robotRunning = false; currentMode = MODE_IDLE; } 
+        else if(menuIndex == 8) { menuState = MENU_TEST_IO; }
+      }
+      break;
+
+    case MENU_TEST_IO:
+      if (sel || bk) {
+        menuState = MENU_MAIN;
       }
       break;
 
@@ -203,35 +259,76 @@ void handleMenuInput(int delta) {
       break;
 
     case MENU_MONITOR:
-      if(bk) { menuState=MENU_MAIN; break; }
-      if(dn) monitorPage=(monitorPage+1)%MONITOR_PAGES;
-      if(up) monitorPage=(monitorPage-1+MONITOR_PAGES)%MONITOR_PAGES;
+      if(bk) { menuState = MENU_MAIN; break; }
+      if(dn) monitorPage = (monitorPage + 1) % MONITOR_PAGES;
+      if(up) monitorPage = (monitorPage - 1 + MONITOR_PAGES) % MONITOR_PAGES;
       break;
 
     case MENU_STATUS:
-      if(bk) { menuState=MENU_MAIN; break; }
-      if(dn) statusPage=(statusPage+1)%STATUS_PAGES;
-      if(up) statusPage=(statusPage-1+STATUS_PAGES)%STATUS_PAGES;
+      if(bk) { menuState = MENU_MAIN; break; }
+      if(dn) statusPage = (statusPage + 1) % STATUS_PAGES;
+      if(up) statusPage = (statusPage - 1 + STATUS_PAGES) % STATUS_PAGES;
       break;
 
     case MENU_PARAMS:
-      if(bk) { menuState=MENU_MAIN; break; }
-      if(up) subIndex=(subIndex-1+PARAM_MENU_COUNT)%PARAM_MENU_COUNT;
-      if(dn) subIndex=(subIndex+1)%PARAM_MENU_COUNT;
-      if(sel){ editIndex=subIndex; menuState=MENU_PARAMS_EDIT; }
+      if(bk) { menuState = MENU_MAIN; break; }
+      if(up) subIndex = (subIndex - 1 + PARAM_MENU_COUNT) % PARAM_MENU_COUNT;
+      if(dn) subIndex = (subIndex + 1) % PARAM_MENU_COUNT;
+      if(sel){ 
+        if (subIndex == 16) {
+          test2StepSelected = 0;
+          menuState = MENU_TEST2_STEPS;
+        } else {
+          editIndex = subIndex; 
+          menuState = MENU_PARAMS_EDIT; 
+        }
+      }
+      break;
+
+    case MENU_TEST2_STEPS:
+      if(bk) { menuState = MENU_PARAMS; break; }
+      if(up) test2StepSelected = (test2StepSelected - 1 + 19) % 19;
+      if(dn) test2StepSelected = (test2StepSelected + 1) % 19;
+      if(sel) {
+        test2FieldEdit = 0;
+        menuState = MENU_TEST2_EDIT_STEP;
+      }
+      break;
+
+    case MENU_TEST2_EDIT_STEP:
+      if(bk) { menuState = MENU_TEST2_STEPS; break; }
+      if(up || dn) {
+        if (test2FieldEdit == 0) { // Đang chỉnh tốc độ
+          int spd = test2Steps[test2StepSelected].speed;
+          if (up) spd += 5;
+          if (dn) spd -= 5;
+          test2Steps[test2StepSelected].speed = constrain(spd, 0, 255);
+        } else { // Đang chỉnh thời gian
+          float t = test2Steps[test2StepSelected].timeSec;
+          if (up) t += 0.5f;
+          if (dn) t -= 0.5f;
+          test2Steps[test2StepSelected].timeSec = constrain(t, 0.1f, 60.0f);
+        }
+      }
+      if(sel) {
+        test2FieldEdit = (test2FieldEdit + 1) % 2;
+        pendingSaveParams = true;
+      }
       break;
 
     case MENU_PARAMS_EDIT:
-      if(bk) { menuState=MENU_PARAMS; break; }
+      if(bk) { menuState = MENU_PARAMS; break; }
       if(up || dn) {
         if (editIndex < 5) {
-          float step = 0.05;
+          float step = 0.05f;
           float *fVal = getParamFloatPtr(editIndex);
           if (up) *fVal += step;
           if (dn) *fVal -= step;
           *fVal = constrain(*fVal, 0.0f, 99.0f);
         } else {
-          int step = (editIndex >= 7) ? 10 : 5;
+          int step = (editIndex >= 7 && editIndex <= 9) ? 10 : 1;
+          if (editIndex == 10 || editIndex == 11 || editIndex == 12) step = 5;
+          if (editIndex == 14) step = 10; // Tăng giảm PWM theo nấc 10
           int iVal = getParamInt(editIndex);
           if (up) iVal += step;
           if (dn) iVal -= step;
@@ -240,17 +337,17 @@ void handleMenuInput(int delta) {
       }
       if(sel){
         pendingSaveParams = true; 
-        menuState=MENU_PARAMS;
+        menuState = MENU_PARAMS;
       }
       break;
 
     case MENU_CALIB:
-      if(bk) { menuState=MENU_MAIN; break; }
-      if(up) subIndex=(subIndex-1+CALIB_MENU_COUNT)%CALIB_MENU_COUNT;
-      if(dn) subIndex=(subIndex+1)%CALIB_MENU_COUNT;
+      if(bk) { menuState = MENU_MAIN; break; }
+      if(up) subIndex = (subIndex - 1 + CALIB_MENU_COUNT) % CALIB_MENU_COUNT;
+      if(dn) subIndex = (subIndex + 1) % CALIB_MENU_COUNT;
       if(sel){
-        editIndex=subIndex; 
-        menuState=MENU_CALIB_RUN;
+        editIndex = subIndex; 
+        menuState = MENU_CALIB_RUN;
         if (editIndex == 0) {
           calibLineStep = CALIB_STEP_NONE; 
         }
@@ -259,7 +356,7 @@ void handleMenuInput(int delta) {
 
     case MENU_CALIB_RUN:
       if(bk) { 
-        menuState=MENU_CALIB; 
+        menuState = MENU_CALIB; 
         calibLineStep = CALIB_STEP_NONE;
         break; 
       }
@@ -301,6 +398,27 @@ void handleMenuInput(int delta) {
       else if (editIndex == 2) { 
         if (sel) menuState = MENU_CALIB;
       }
+      else if (editIndex == 3) {
+        if (sel) {
+          params.stopPoleDist = sensor.dist[0]; 
+          saveParams();
+          menuState = MENU_CALIB;
+        }
+      }
+      else if (editIndex == 4) {
+        if (sel) {
+          params.stopReceiveDist = sensor.dist[1]; 
+          saveParams();
+          menuState = MENU_CALIB;
+        }
+      }
+      else if (editIndex == 5) {
+        if (sel) {
+          params.bucKeepDist = sensor.dist[0]; 
+          saveParams();
+          menuState = MENU_CALIB;
+        }
+      }
       break;
 
     case MENU_AUTO_CALIB:
@@ -309,20 +427,65 @@ void handleMenuInput(int delta) {
       break;
 
     case MENU_COMP:
-      if(up) activeCompProgram = (activeCompProgram - 1 + 3) % 3; 
-      if(dn) activeCompProgram = (activeCompProgram + 1) % 3;
+      if (comp_isActive()) {
+        if (comp.state == COMP_PRIMED) {
+          if (primedTarget == 2) {
+            if (delta != 0) {
+              selectedKho = (selectedKho == 0) ? 1 : 0;
+            }
+          }
+          else if (primedTarget == 3) {
+            if (delta != 0) {
+              targetPoleCursor = (targetPoleCursor + delta + 6) % 6;
+            }
+            if (sel) {
+              selectedPoles[targetPoleCursor] = !selectedPoles[targetPoleCursor];
+              return; 
+            }
+          }
+        }
+
+        if (bk) {
+          comp_reset();
+          menuState = MENU_MAIN;
+        }
+      } else {
+        if(up) activeCompProgram = (activeCompProgram - 1 + 4) % 4; 
+        if(dn) activeCompProgram = (activeCompProgram + 1) % 4;
+        if(sel) {
+          if (activeCompProgram == 0)      assignSubIndex = btnC1_target;
+          else if (activeCompProgram == 1) assignSubIndex = btnC2_target;
+          else if (activeCompProgram == 2) assignSubIndex = btnC3_target;
+          else if (activeCompProgram == 3) assignSubIndex = btnC4_target;
+
+          menuState = MENU_COMP_ASSIGN;
+        }
+        if(bk) {
+          comp_reset();
+          menuState = MENU_MAIN;
+        }
+      }
+      break;
+
+    case MENU_COMP_ASSIGN:
+      if(up) assignSubIndex = (assignSubIndex - 1 + TOTAL_ASSIGNABLE) % TOTAL_ASSIGNABLE;
+      if(dn) assignSubIndex = (assignSubIndex + 1) % TOTAL_ASSIGNABLE;
       if(sel) {
-        comp_start(); 
+        if (activeCompProgram == 0)      btnC1_target = assignSubIndex;
+        else if (activeCompProgram == 1) btnC2_target = assignSubIndex;
+        else if (activeCompProgram == 2) btnC3_target = assignSubIndex;
+        else if (activeCompProgram == 3) btnC4_target = assignSubIndex;
+
+        pendingSaveParams = true; 
+        menuState = MENU_COMP;    
       }
       if(bk) {
-        comp_reset();
-        menuState = MENU_MAIN;
+        menuState = MENU_COMP; 
       }
       break;
   }
 }
 
-// --- VẼ VÀ CẬP NHẬT TOÀN BỘ FRAME LCD ---
 void updateLCD() {
   if(xSemaphoreTake(i2cMutex, pdMS_TO_TICKS(10)) != pdTRUE) return;
   char buf[21];
@@ -331,6 +494,21 @@ void updateLCD() {
     case MENU_MAIN:
       displayListMenu(mainMenuItems, MAIN_MENU_COUNT, menuIndex, "=== NQ MECANUM ===");
       break;
+
+    case MENU_TEST_IO: {
+      snprintf(buf, 21, "P1_RAW: %s", get4BitBinGroupStr(io_ext.rawPCF1).c_str());
+      lcdLine(0, buf);
+      
+      snprintf(buf, 21, "P2_RAW: %s", get4BitBinGroupStr(io_ext.rawPCF2).c_str());
+      lcdLine(1, buf);
+
+      snprintf(buf, 21, "P1_ACT: %s", get4BitBinGroupStr((uint8_t)(~io_ext.rawPCF1)).c_str());
+      lcdLine(2, buf);
+
+      snprintf(buf, 21, "P2_ACT: %s", get4BitBinGroupStr((uint8_t)(~io_ext.rawPCF2)).c_str());
+      lcdLine(3, buf);
+      break;
+    }
 
     case MENU_AUTO:
       displayListMenu(autoMenuItems, AUTO_MENU_COUNT, subIndex, "--- TU DONG ---");
@@ -422,6 +600,8 @@ void updateLCD() {
           float* fp = getParamFloatPtr(i);
           if(fp) {
             dtostrf(*fp, 6, 3, valBuf); 
+          } else if (i == 16) {
+            snprintf(valBuf, sizeof(valBuf), "[19 Step]");
           } else {
             snprintf(valBuf, sizeof(valBuf), "%d", getParamInt(i));
           }
@@ -440,14 +620,45 @@ void updateLCD() {
       break;
     }
 
+    case MENU_TEST2_STEPS: {
+      int scroll = (test2StepSelected >= VISIBLE_ROWS) ? test2StepSelected - VISIBLE_ROWS + 1 : 0;
+      lcdLine(0, "== DIEU CHINH TEST 2 ==");
+      for(int r = 0; r < VISIBLE_ROWS; r++) {
+        int i = r + scroll;
+        if(i < 19) {
+          bool isSel = (i == test2StepSelected);
+          snprintf(buf, 21, "%cStep %02d: Spd%3d %4.1fs", 
+                   isSel ? '>' : ' ', 
+                   i + 1, 
+                   test2Steps[i].speed, 
+                   test2Steps[i].timeSec);
+          lcdLine(r + 1, buf);
+        } else {
+          lcdLine(r + 1, "");
+        }
+      }
+      break;
+    }
+
+    case MENU_TEST2_EDIT_STEP: {
+      snprintf(buf, 21, ">> CHINH STEP %02d <<", test2StepSelected + 1);
+      lcdLine(0, buf);
+      snprintf(buf, 21, "%c Toc do   : %3d PWM", (test2FieldEdit == 0) ? '>' : ' ', test2Steps[test2StepSelected].speed);
+      lcdLine(1, buf);
+      snprintf(buf, 21, "%c Thoi gian: %4.1f s  ", (test2FieldEdit == 1) ? '>' : ' ', test2Steps[test2StepSelected].timeSec);
+      lcdLine(2, buf);
+      lcdLine(3, "SEL=Doi truong BK=Thoat");
+      break;
+    }
+
     case MENU_PARAMS_EDIT: {
-      lcdLine(0,">> DIEU CHINH:");
-      snprintf(buf,21," %-19s",paramDefs[editIndex].name); lcdLine(1,buf);
-      float* fp=getParamFloatPtr(editIndex);
-      if(fp) snprintf(buf,21," Gia tri:%9.3f  ",*fp);
-      else   snprintf(buf,21," Gia tri:%9d   ",getParamInt(editIndex));
-      lcdLine(2,buf);
-      lcdLine(3," Xoay=doi  SEL=luu");
+      lcdLine(0, ">> DIEU CHINH:");
+      snprintf(buf, 21, " %-19s", paramDefs[editIndex].name); lcdLine(1, buf);
+      float* fp = getParamFloatPtr(editIndex);
+      if(fp) snprintf(buf, 21, " Gia tri:%9.3f  ", *fp);
+      else   snprintf(buf, 21, " Gia tri:%9d   ", getParamInt(editIndex));
+      lcdLine(2, buf);
+      lcdLine(3, " Xoay=doi  SEL=luu");
       break;
     }
 
@@ -456,7 +667,7 @@ void updateLCD() {
       break;
 
     case MENU_CALIB_RUN:
-      lcdLine(0,"=== CALIBRATION ===");
+      lcdLine(0, "=== CALIBRATION ===");
       if (editIndex == 0) { 
         switch(calibLineStep) {
           case CALIB_STEP_NONE:
@@ -502,15 +713,33 @@ void updateLCD() {
         }
       }
       else if (editIndex == 1) { 
-        snprintf(buf,21," YawOff=%.2f OK!   ",params.yawOffset);
-        lcdLine(1,buf);
-        lcdLine(2," MPU da reset zero ");
-        lcdLine(3," [Nhan de thoat]   ");
+        snprintf(buf, 21, " YawOff=%.2f OK!   ", params.yawOffset);
+        lcdLine(1, buf);
+        lcdLine(2, " MPU da reset zero ");
+        lcdLine(3, " [Nhan de thoat]   ");
       }
       else if (editIndex == 2) { 
-        snprintf(buf,21," YawOff: %8.2f  ",params.yawOffset);        lcdLine(1,buf);
-        snprintf(buf,21," LineThr:%8d  ",params.lineThresh);          lcdLine(2,buf);
-        snprintf(buf,21," ObsThr: %8d  ",(int)params.obstacleThresh); lcdLine(3,buf);
+        snprintf(buf, 21, " YawOff: %8.2f  ", params.yawOffset);        lcdLine(1, buf);
+        snprintf(buf, 21, " LineThr:%8d  ", params.lineThresh);          lcdLine(2, buf);
+        snprintf(buf, 21, " ObsThr: %8d  ", (int)params.obstacleThresh); lcdLine(3, buf);
+      }
+      else if (editIndex == 3) {
+        lcdLine(1, "Dat robot truoc Pole");
+        snprintf(buf, 21, "Sensor F: %4d mm  ", sensor.dist[0]);
+        lcdLine(2, buf);
+        lcdLine(3, "Nhan [SEL] de luu   ");
+      }
+      else if (editIndex == 4) {
+        lcdLine(1, "Dat lui vao o xanh  ");
+        snprintf(buf, 21, "Sensor B: %4d mm  ", sensor.dist[1]);
+        lcdLine(2, buf);
+        lcdLine(3, "Nhan [SEL] de luu   ");
+      }
+      else if (editIndex == 5) {
+        lcdLine(1, "Dat bam sat buc go  ");
+        snprintf(buf, 21, "Sensor F: %4d mm  ", sensor.dist[0]);
+        lcdLine(2, buf);
+        lcdLine(3, "Nhan [SEL] de luu   ");
       }
       break;
 
@@ -518,14 +747,43 @@ void updateLCD() {
       calib_updateLCD(); 
       break;
 
-    case MENU_COMP:
-      comp_updateLCD();
+    case MENU_COMP: {
+      if (comp_isActive()) {
+        comp_updateLCD(); 
+      } else {
+        String compButtonLabels[4] = {
+          "C1:" + String(assignableNames[btnC1_target]),
+          "C2:" + String(assignableNames[btnC2_target]),
+          "C3:" + String(assignableNames[btnC3_target]),
+          "C4:" + String(assignableNames[btnC4_target])
+        };
+        
+        int scroll = (activeCompProgram >= VISIBLE_ROWS) ? activeCompProgram - VISIBLE_ROWS + 1 : 0;
+        lcdLine(0, "=== PHIM TAT C1-C4 ===");
+        for(int r = 0; r < VISIBLE_ROWS; r++) {
+          int i = r + scroll;
+          if(i < 4) {
+            bool isSel = (i == activeCompProgram);
+            String s = isSel ? ">" : " "; 
+            s += formatLcdLine(compButtonLabels[i], isSel, 19); 
+            lcdLine(r + 1, s);
+          } else {
+            lcdLine(r + 1, "");
+          }
+        }
+      }
       break;
+    }
+
+    case MENU_COMP_ASSIGN: {
+      snprintf(buf, 21, "=== GAN CHO NUT C%d ===", activeCompProgram + 1);
+      displayListMenu(assignableNames, TOTAL_ASSIGNABLE, assignSubIndex, buf);
+      break;
+    }
   }
   xSemaphoreGive(i2cMutex);
 }
 
-// --- TÁC VỤ RTOS QUẢN LÝ GIAO DIỆN (ĐƯỢC GỌI TỪ MAIN.CPP) ---
 void MenuTask(void* pv) {
   while(true) {
     int delta = 0;

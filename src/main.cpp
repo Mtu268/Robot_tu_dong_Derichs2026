@@ -10,19 +10,16 @@
 #include "soc/soc.h"
 #include "soc/rtc_cntl_reg.h"
 
-// --- KHAI BÁO KIỂU DỮ LIỆU & ĐỒNG BỘ TOÀN CỤC ---
 #include "config/robot_types.h"
 #include "config/global_sync.h"
 #include "NavMap.h"
 
-// --- LỚP TRỪU TƯỢNG PHẦN CỨNG (HAL) ---
 #include "hal/IMU_Manager.h"
 #include "hal/ToF_Manager.h"
 #include "hal/IO_Expander.h"
 #include "hal/KY040_Encoder.h"
 #include "hal/UART_Bridge.h"
 
-// --- LỚP ĐIỀU KHIỂN & GIAO DIỆN (CONTROL & UI) ---
 #include "control/Kinematics.h"
 #include "control/Motor_PID.h"
 #include "ui/LCD_Menu.h"
@@ -30,9 +27,6 @@
 #include "behavior/Auton_Manager.h"
 #include "behavior/Auto_PID_Tune.h"
 
-// ============================================================
-//  ĐỊNH NGHĨA VẬT LÝ BIẾN TOÀN CỤC (ALLOCATION - DUY NHẤT TẠI ĐÂY)
-// ============================================================
 SensorData  sensor;
 RobotParams params;
 NewSensorIO io_ext;
@@ -41,25 +35,44 @@ float       cf_yaw = 0.0f;
 float       cf_roll = 0.0f;
 float       cf_pitch = 0.0f;
 
+// TỌA ĐỘ BẮT ĐẦU MẶC ĐỊNH: Ô ĐỎ XUẤT PHÁT PHÍA DƯỚI (X = 1600mm, Y = 7400mm)
+float phys_x = 1600.0f;
+float phys_y = 7400.0f;
+
 RobotMode   currentMode = MODE_IDLE;
 MenuState   menuState = MENU_MAIN;
 int         autoProgram = 0;
 bool        robotRunning = false;
 volatile bool preciseMoveActive = false;
-TurnController turnCtrl; // KHÔI PHỤC: Đối tượng kiểm soát quay xe bằng Gyroscope
 
-// --- KHÓA ĐỒNG BỘ FREERTOS (MUTEX & SEMAPHORE) ---
-SemaphoreHandle_t i2cMutex     = NULL; // Bảo vệ bus I2C0 (LCD, TCA)
-SemaphoreHandle_t i2c1Mutex    = NULL; // Bảo vệ bus I2C1 (MPU, PCF)
-SemaphoreHandle_t sensorMutex  = NULL; // Bảo vệ cấu trúc dữ liệu SensorData
-SemaphoreHandle_t menuMutex    = NULL; // Bảo vệ trạng thái menu LCD
-SemaphoreHandle_t uartTxMutex  = NULL; // Bảo vệ luồng phát UART xuống Mega
-SemaphoreHandle_t pcfSemaphore = NULL; // Semaphore kích hoạt ngắt PCF8574
+TurnController turnCtrl;
+NavNode navNodes[MAX_NODES];
+uint8_t navNodeCount = 0;
 
-// Khóa ngắt Spinlock bảo vệ bộ quay vô cấp KY-040 liên nhân
+TaskHandle_t EncoderTaskHandle      = NULL;
+TaskHandle_t MenuTaskHandle         = NULL;
+TaskHandle_t LCDTaskHandle          = NULL;
+TaskHandle_t PCF8574_TaskHandle     = NULL;
+TaskHandle_t MPU_TaskHandle         = NULL;
+TaskHandle_t VL53_F_TaskHandle      = NULL;
+TaskHandle_t VL53_B_TaskHandle      = NULL;
+TaskHandle_t VL53_L_TaskHandle      = NULL;
+TaskHandle_t VL53_R_TaskHandle      = NULL;
+TaskHandle_t UART_TaskHandle        = NULL;
+TaskHandle_t HealthTaskHandle       = NULL;
+TaskHandle_t AutoTaskHandle         = NULL;
+TaskHandle_t MotorControlTaskHandle = NULL;
+TaskHandle_t TelemetryTaskHandle    = NULL;
+
+SemaphoreHandle_t i2cMutex     = NULL; 
+SemaphoreHandle_t i2c1Mutex    = NULL; 
+SemaphoreHandle_t sensorMutex  = NULL; 
+SemaphoreHandle_t menuMutex    = NULL; 
+SemaphoreHandle_t uartTxMutex  = NULL; 
+SemaphoreHandle_t pcfSemaphore = NULL; 
+
 portMUX_TYPE encoderMux = portMUX_INITIALIZER_UNLOCKED;
 
-// --- ĐIỀU PHỐI ĐỘNG CƠ & VỊ TRÍ CHẠY VÒNG KÍN ---
 float targetFL = 0, targetFR = 0, targetRL = 0, targetRR = 0;
 float targetFL_cms = 0, targetFR_cms = 0, targetRL_cms = 0, targetRR_cms = 0;
 long  targetEncFL = 0, targetEncFR = 0, targetEncRL = 0, targetEncRR = 0;
@@ -70,9 +83,6 @@ bool posCtrlActiveFR = false;
 bool posCtrlActiveRL = false;
 bool posCtrlActiveRR = false;
 
-// ============================================================
-//  CẤP PHÁT BỘ NHỚ VẬT LÝ CHO CÁC HẰNG SỐ CƠ HỌC & ĐỘNG HỌC
-// ============================================================
 const float PPR = 614.4f;             
 const float WHEEL_CIRCUMFERENCE = 30.1592f; 
 const float CMS_TO_RPM_FACTOR = 60.0f / WHEEL_CIRCUMFERENCE; 
@@ -80,66 +90,68 @@ const float ENC_DIR[4] = {1.0f, -1.0f, 1.0f, -1.0f};
 const int   MOTOR_DEADBAND_FF = 42; 
 const float K_pos = 0.45f;
 
-// ============================================================
-//  ĐỊNH NGHĨA VẬT LÝ CHO CÁC ĐỐI TƯỢNG ĐA NHIỆM TASK HANDLES
-// ============================================================
-TaskHandle_t EncoderTaskHandle   = NULL;
-TaskHandle_t MenuTaskHandle      = NULL;
-TaskHandle_t LCDTaskHandle       = NULL;
-TaskHandle_t MPU_TaskHandle      = NULL;
-TaskHandle_t VL53_F_TaskHandle   = NULL;
-TaskHandle_t VL53_B_TaskHandle   = NULL;
-TaskHandle_t VL53_L_TaskHandle   = NULL;
-TaskHandle_t VL53_R_TaskHandle   = NULL;
-TaskHandle_t UART_TaskHandle     = NULL;
-TaskHandle_t HealthTaskHandle    = NULL;
-TaskHandle_t AutoTaskHandle      = NULL;
-TaskHandle_t MotorControlTaskHandle = NULL;
-TaskHandle_t TelemetryTaskHandle = NULL;
-TaskHandle_t PCF8574_TaskHandle  = NULL;
+const uint8_t VL53_CHANNELS[4] = {TCA_CH_VL53_F, TCA_CH_VL53_B, TCA_CH_VL53_L, TCA_CH_VL53_R};
 
-// --- ĐIỀU PHỐI PHÍM TẮT & CHƯƠNG TRÌNH THI ĐẤU ---
 int btnC1_target = 0;
 int btnC2_target = 8;
 int btnC3_target = 9;
+int btnC4_target = 10; 
 int activeCompProgram = 0;
 int primedTarget = -1;
 int currentPressedBtn = 0;
+int ruloTestSpeed = 120; 
 
-// --- ĐIỀU PHỐI HIỆU CHUẨN TỰ ĐỘNG PID GIMBAL SHAKE ---
+// Định nghĩa thực tế cho mảng 19 bước cấu hình Test 2
+TestStepConfig test2Steps[19] = {
+  {30, 3.0f},  // Step 1
+  {35, 4.0f},  // Step 2
+  {30, 2.5f},  // Step 3
+  {30, 5.0f},  // Step 4
+  {25, 3.0f},  // Step 5
+  {25, 3.0f},  // Step 6
+  {30, 5.0f},  // Step 7
+  {30, 5.0f},  // Step 8
+  {25, 3.0f},  // Step 9
+  {30, 3.5f},  // Step 10
+  {30, 4.0f},  // Step 11
+  {30, 5.0f},  // Step 12
+  {30, 5.0f},  // Step 13
+  {25, 3.0f},  // Step 14
+  {30, 5.0f},  // Step 15
+  {25, 3.0f},  // Step 16
+  {25, 3.0f},  // Step 17
+  {25, 3.0f},  // Step 18
+  {30, 4.0f}   // Step 19
+};
+
 CalibState calibState = CALIB_IDLE;
 unsigned long calibStartMs = 0;
 int calibWhiteAvg = 0;
 int calibBlackAvg = 0;
 CalibStep calibLineStep = CALIB_STEP_NONE;
 
-// --- TRẠNG THÁI PHÍM NHẤN CẢM BIẾN TIỆM CẬN PCF ---
 volatile bool pcf_btnStart = false;
 volatile bool pcf_btnStop  = false;
 volatile bool pcf_btnC1    = false;
 volatile bool pcf_btnC2    = false;
 volatile bool pcf_btnC3    = false;
+volatile bool pcf_btnC4    = false; 
 
-// --- BIẾN XOAY MENU ĐỒNG BỘ SỬ CHIA SẺ NGOÀI ---
 volatile int  menuDelta          = 0;
 volatile bool menuShortPressFlag = false;
 volatile bool menuLongPressFlag  = false;
 bool btnShortPress               = false;
 bool btnLongPress                = false;
 
-// --- ĐỐI TƯỢNG ĐIỀU KHIỂN PHẦN CỨNG VÀ KÊNH CHIA TCA ---
 HardwareSerial MegaSerial(2);
 LiquidCrystal_I2C lcd(0x27, 20, 4);
 MPU9250 mpu;
 VL53L0X vl53[4];
-const uint8_t VL53_CHANNELS[4] = {TCA_CH_VL53_F, TCA_CH_VL53_B, TCA_CH_VL53_L, TCA_CH_VL53_R};
-
 PCF8574 pcf1(0x20, &Wire1);
 PCF8574 pcf2(0x21, &Wire1);
 Preferences prefs;
 volatile bool pendingSaveParams = false;
 
-// --- KHAI BÁO CÁC TÁC VỤ RTOS NỘI BỘ VÀ NGOÀI ---
 void HealthTask(void* pv);
 void AutoTask(void* pv);
 
@@ -151,9 +163,6 @@ void IRAM_ATTR pcfISR() {
   }
 }
 
-// ============================================================
-//  HÀM HELPER LƯU TRỮ VÀ KHỞI TẠO NVS FLASH PREFERENCES
-// ============================================================
 void saveParams() {
   prefs.begin("robot_cfg", false);
   prefs.putFloat("kp", params.kp);
@@ -164,16 +173,32 @@ void saveParams() {
   prefs.putInt("baseSpd", params.baseSpeed);
   prefs.putInt("maxSpd", params.maxSpeed);
   prefs.putUInt("obsThr", params.obstacleThresh);
-  prefs.putUInt("lineThr", params.lineThresh);
-  prefs.putFloat("yawOff", params.yawOffset);
-  prefs.putFloat("rollOff", params.rollOffset);
-  prefs.putFloat("pitchOff", params.pitchOffset);
+  prefs.putInt("whtCal", params.whiteCalib);
   prefs.putInt("blkCal", params.blackCalib);
+  
   prefs.putInt("btnC1", btnC1_target);
   prefs.putInt("btnC2", btnC2_target);
   prefs.putInt("btnC3", btnC3_target);
+  prefs.putInt("btnC4", btnC4_target);
+
+  prefs.putUInt("sPoleDist", params.stopPoleDist);
+  prefs.putUInt("sRecvDist", params.stopReceiveDist);
+  prefs.putUInt("bKeepDist", params.bucKeepDist);
+  prefs.putUInt("recvTime",  params.receiveTimeSec);
+  prefs.putInt("ruloSpd",   params.ruloSpeed);
+  prefs.putUInt("strTime",   params.straightTimeSec);
+
+  // Lưu thông số Tốc độ & Thời gian cho 19 Step của Test 2
+  for (int i = 0; i < 19; i++) {
+    char kSpd[10], kTime[10];
+    snprintf(kSpd, sizeof(kSpd), "t2s%d", i);
+    snprintf(kTime, sizeof(kTime), "t2t%d", i);
+    prefs.putInt(kSpd, test2Steps[i].speed);
+    prefs.putFloat(kTime, test2Steps[i].timeSec);
+  }
+
   prefs.end();
-  Serial.println("[NVS_FLASH] All parameters and shortcuts saved successfully!");
+  Serial.println("[NVS_FLASH] Saved 16 parameters + 19 Test2 Steps successfully!");
 }
 
 void loadParams() {
@@ -186,23 +211,34 @@ void loadParams() {
   params.baseSpeed = prefs.getInt("baseSpd", 15); 
   params.maxSpeed = prefs.getInt("maxSpd", 25);  
   params.obstacleThresh = prefs.getUInt("obsThr", 200);
-  params.lineThresh = prefs.getUInt("lineThr", 500);
-  params.yawOffset = prefs.getFloat("yawOff", 0.0f);
-  params.rollOffset = prefs.getFloat("rollOff", 0.0f);
-  
-  // FIX CHÍ MẠNG: Khôi phục nạp pitchOffset từ Flash tránh mất mốc cân bằng khi reset nguồn!
-  params.pitchOffset = prefs.getFloat("pitchOff", 0.0f);
-  
-  params.blackCalib = prefs.getInt("blkCal", 0);
+  params.whiteCalib = prefs.getInt("whtCal", 100);
+  params.blackCalib = prefs.getInt("blkCal", 900);
+  params.lineThresh = (params.whiteCalib + params.blackCalib) / 2;
+
   btnC1_target = prefs.getInt("btnC1", 0);
   btnC2_target = prefs.getInt("btnC2", 8);
   btnC3_target = prefs.getInt("btnC3", 9);
+  btnC4_target = prefs.getInt("btnC4", 10);
+
+  params.stopPoleDist   = prefs.getUInt("sPoleDist", 80);
+  params.stopReceiveDist= prefs.getUInt("sRecvDist", 150);
+  params.bucKeepDist    = prefs.getUInt("bKeepDist", 150);
+  params.receiveTimeSec = prefs.getUInt("recvTime", 10);
+  params.ruloSpeed      = prefs.getInt("ruloSpd", 30);
+  params.straightTimeSec= prefs.getUInt("strTime", 5);
+
+  // Đọc lại thông số 19 Step từ NVS Flash
+  for (int i = 0; i < 19; i++) {
+    char kSpd[10], kTime[10];
+    snprintf(kSpd, sizeof(kSpd), "t2s%d", i);
+    snprintf(kTime, sizeof(kTime), "t2t%d", i);
+    test2Steps[i].speed   = prefs.getInt(kSpd, test2Steps[i].speed);
+    test2Steps[i].timeSec = prefs.getFloat(kTime, test2Steps[i].timeSec);
+  }
+
   prefs.end();
 }
 
-// ============================================================
-//  HÀM CHUYỂN ĐỘNG TOÀN CỤC CHUẨN KIẾN TRÚC
-// ============================================================
 void sendToMega(String cmd) {
   if (xSemaphoreTake(uartTxMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
     MegaSerial.println(cmd);
@@ -210,10 +246,28 @@ void sendToMega(String cmd) {
   }
 }
 
+void tcaSelect(uint8_t ch) {
+  static uint8_t cur = 255;
+  if (cur == ch) return;
+  Wire.beginTransmission(TCA_ADDR);
+  Wire.write(1 << ch);
+  Wire.endTransmission();
+  cur = ch;
+}
+
+void clearPreciseMove() {
+  if (xSemaphoreTake(sensorMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+    posCtrlActiveFL = false; posCtrlActiveFR = false;
+    posCtrlActiveRL = false; posCtrlActiveRR = false;
+    preciseMoveActive = false;
+    targetFL = 0; targetFR = 0; targetRL = 0; targetRR = 0;
+    errSumFL = 0; errSumFR = 0; errSumRL = 0; errSumRR = 0;
+    xSemaphoreGive(sensorMutex);
+  }
+}
+
 void cmdStop() {
-  targetFL = 0; targetFR = 0; targetRL = 0; targetRR = 0;
-  errSumFL = 0; errSumFR = 0; errSumRL = 0; errSumRR = 0;
-  preciseMoveActive = false;
+  clearPreciseMove();
   sendToMega("$STOP");
 }
 
@@ -257,7 +311,13 @@ void resetIMUToZero() {
     sensor.yaw   = 0.0f;
     sensor.roll  = 0.0f;
     sensor.pitch = 0.0f;
+
+    // Reset tọa độ về chính giữa ô vuông ĐỎ xuất phát phía DƯỚI (1600mm, 7400mm)
+    phys_x = 1600.0f;
+    phys_y = 7400.0f;
+
     xSemaphoreGive(sensorMutex);
+    Serial.println("[START_POSE] Red Starting Box pose set: X=1600, Y=7400, Yaw=0.0°");
   }
 }
 
@@ -311,20 +371,26 @@ void parseMegaHighSpeedData(String raw) {
     health.lineOK     = true;
     health.encOK      = true;
   }
+  else if (raw.startsWith("$CAL_WHITE,")) {
+    calibWhiteAvg = raw.substring(11).toInt();
+    params.whiteCalib = calibWhiteAvg;
+    params.lineThresh = (params.whiteCalib + params.blackCalib) / 2;
+    sendToMega("$SET_LINE,0,0," + String(params.lineThresh));
+    if (calibLineStep == CALIB_STEP_WAIT_WHITE) {
+      calibLineStep = CALIB_STEP_SHOW_WHITE;
+    }
+  }
+  else if (raw.startsWith("$CAL_BLACK,")) {
+    calibBlackAvg = raw.substring(11).toInt();
+    params.blackCalib = calibBlackAvg;
+    params.lineThresh = (params.whiteCalib + params.blackCalib) / 2;
+    sendToMega("$SET_LINE,0,0," + String(params.lineThresh));
+    if (calibLineStep == CALIB_STEP_WAIT_BLACK) {
+      calibLineStep = CALIB_STEP_SHOW_BLACK;
+    }
+  }
 }
 
-void tcaSelect(uint8_t ch) {
-  static uint8_t cur = 255;
-  if (cur == ch) return;
-  Wire.beginTransmission(TCA_ADDR);
-  Wire.write(1 << ch);
-  Wire.endTransmission();
-  cur = ch;
-}
-
-// ============================================================
-//  HÀM SETUP KHỞI CHẠY CHÍNH (MAIN ENTRY POINT)
-// ============================================================
 void setup() {
   WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 0); 
 
@@ -363,13 +429,11 @@ void setup() {
   }
   lcd.clear();
 
-  // ---- ĐĂNG KÝ TÁC VỤ RTOS LÊN NHÂN 0 (CORE 0) ----
   xTaskCreatePinnedToCore(encoder_task,     "EncoderTask", 2048, NULL, 5, &EncoderTaskHandle, 0);
   xTaskCreatePinnedToCore(MenuTask,         "MenuTask",    4096, NULL, 3, &MenuTaskHandle,    0);
   xTaskCreatePinnedToCore(LCDTask,          "LCDTask",     4096, NULL, 2, &LCDTaskHandle,     0);
   xTaskCreatePinnedToCore(io_expander_task, "PCF_Task",    4096, NULL, 4, &PCF8574_TaskHandle, 0); 
   
-  // ---- ĐĂNG KÝ TÁC VỤ RTOS LÊN NHÂN 1 (CORE 1) ----
   xTaskCreatePinnedToCore(imu_read_task,    "MPU_Task",    4096, NULL, 4, &MPU_TaskHandle,    1); 
   xTaskCreatePinnedToCore(tof_read_f_task,  "VL53_F",      3072, NULL, 3, &VL53_F_TaskHandle, 1);
   xTaskCreatePinnedToCore(tof_read_b_task,  "VL53_B",      3072, NULL, 3, &VL53_B_TaskHandle, 1);
@@ -381,16 +445,13 @@ void setup() {
   xTaskCreatePinnedToCore(motor_control_task, "MotorPI_Task", 4096, NULL, 5, &MotorControlTaskHandle, 1);
   xTaskCreatePinnedToCore(telemetry_send_task, "Serial_Task", 6144, NULL, 3, &TelemetryTaskHandle, 1); 
 
-  Serial.println("[ESP32] Core Central Initialization completed!");
+  Serial.println("[ESP32] System setup complete! Red Box Start Pose initialized.");
 }
 
 void loop() {
   vTaskDelay(pdMS_TO_TICKS(1000));
 }
 
-// ============================================================
-//  TÁC VỤ GIÁM SÁT SỨC KHỎE LINH KIỆN (HEALTH MONITOR)
-// ============================================================
 void HealthTask(void* pv) {
   while(true) {
     unsigned long now = millis();
@@ -404,32 +465,35 @@ void HealthTask(void* pv) {
       health.megaOK = false;
       if(currentMode != MODE_IDLE) {
         cmdBrake();
+        setRuloSpeed(0);
         robotRunning = false;
         currentMode  = MODE_IDLE;
-        Serial.println("[SAFETY_LOCK] MEGA TIMEOUT -> EMERGENCY STOP TRIGGERED");
+        Serial.println("[SAFETY_LOCK] MEGA TIMEOUT -> EMERGENCY STOP");
       }
     }
     vTaskDelay(pdMS_TO_TICKS(200));
   }
 }
 
-// ============================================================
-//  TÁC VỤ QUẢN LÝ TIẾN TRÌNH TỰ HÀNH & THI ĐẤU
-// ============================================================
 void AutoTask(void* pv) {
   while(true) {
-    if (menuState == MENU_COMP) {
-      comp_update();
-    } else if(comp_isActive()) {
+    if (menuState == MENU_COMP || comp_isActive()) {
       comp_update();
     } else if(calib_isActive()) {          
       calib_update();
     } else if(currentMode == MODE_AUTO && robotRunning) {
-      if (millis() - health.lastLineRx > 300) {
+      // Bảo vệ phanh khẩn cấp chỉ áp dụng khi chạy chế độ Auto thông thường (không áp dụng cho Auton Task)
+      if (sensor.dist[0] > 0 && sensor.dist[0] < params.obstacleThresh) {
         cmdBrake();
+        setRuloSpeed(0);
         robotRunning = false;
         currentMode = MODE_IDLE;
-        Serial.println("[SAFETY_LOCK] Line telemetry timeout > 300ms! Halting.");
+        Serial.printf("[WALL_SAFETY_BRAKE] Front laser detected wall at %d mm (< %d mm threshold)! BRAKING.\n", sensor.dist[0], params.obstacleThresh);
+      } else if (millis() - health.lastLineRx > 300) {
+        cmdBrake();
+        setRuloSpeed(0);
+        robotRunning = false;
+        currentMode = MODE_IDLE;
       } else {
         switch(autoProgram){
           case 0: runLineFollowing(); break;

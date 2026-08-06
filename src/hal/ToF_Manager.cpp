@@ -38,7 +38,8 @@ void read_single_tof(int idx, uint8_t tcaCh) {
         uint16_t d = vl53[idx].readRangeContinuousMillimeters();
         if (!vl53[idx].timeoutOccurred()) {
           if (xSemaphoreTake(sensorMutex, pdMS_TO_TICKS(5)) == pdTRUE) {
-            sensor.dist[idx] = d;
+            // ÁP DỤNG TRỪ BÙ TOF OFFSET: Giúp đưa khoảng cách chạm sát về đúng 0 mm
+            sensor.dist[idx] = (d > params.tofOffset) ? (d - params.tofOffset) : 0;
             xSemaphoreGive(sensorMutex);
           }
         } else {

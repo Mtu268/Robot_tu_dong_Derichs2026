@@ -1,28 +1,62 @@
 #pragma once
 #include <Arduino.h>
 
-// Máy trạng thái hiển thị của hệ thống Menu LCD
-enum MenuState {
-  MENU_MAIN,          // Màn hình chọn Menu chính
-  MENU_AUTO_CALIB,    // Màn hình chạy thuật toán Auto PID Calib
-  MENU_AUTO,          // Màn hình chọn 3 chương trình cơ bản
-  MENU_AUTO_RUNNING,  // Màn hình giám sát khi chạy chương trình cơ bản
-  MENU_MONITOR,       // Màn hình giám sát sâu cảm biến (5 trang)
-  MENU_PARAMS,        // Màn hình duyệt danh sách tham số (Params)
-  MENU_PARAMS_EDIT,   // Màn hình chỉnh sửa giá trị cụ thể của tham số
-  MENU_CALIB,         // Màn hình chọn các mục hiệu chuẩn
-  MENU_CALIB_RUN,     // Màn hình thực thi hiệu chuẩn (vạch trắng/vạch đen/MPU)
-  MENU_STATUS,        // Màn hình giám sát kết nối phần cứng (3 trang)
-  MENU_COMP           // Màn hình chiến thuật thi đấu tự động (C1 - C3)
+struct ParamDef { 
+  const char* name; 
+  int type; // 0: float, 1: int
 };
 
-// Kiểu chế độ hoạt động chính của Robot
+enum MenuState {
+  MENU_MAIN,          
+  MENU_AUTO_CALIB,    
+  MENU_AUTO,          
+  MENU_AUTO_RUNNING,  
+  MENU_MONITOR,       
+  MENU_PARAMS,        
+  MENU_PARAMS_EDIT,   
+  MENU_CALIB,         
+  MENU_CALIB_RUN,     
+  MENU_STATUS,        
+  MENU_COMP,          
+  MENU_COMP_ASSIGN,
+  MENU_TEST_IO,
+  MENU_TEST2_STEPS,    // Danh sách 19 step test 2
+  MENU_TEST2_EDIT_STEP // Hiệu chỉnh tốc độ & thời gian cho step đã chọn
+};
+
+// Cấu trúc thông số cho từng bước trong chương trình Test 2
+struct TestStepConfig {
+  int   speed;    // Tốc độ di chuyển (0 - 255)
+  float timeSec;  // Thời gian thực thi (giây)
+};
+
 enum RobotMode {
   MODE_IDLE,
   MODE_AUTO
 };
 
-// Tiến trình Calib cảm biến dò Line quang học
+enum CompState {
+  COMP_IDLE,          
+  COMP_PRIMED,        
+  COMP_RUNNING,       
+  COMP_PAUSED,        
+  COMP_STOPPING       
+};
+
+struct CompRuntime {
+  CompState state = COMP_IDLE;
+  unsigned long stateStartMs = 0;
+};
+
+enum CalibState {
+  CALIB_IDLE,
+  CALIB_SPIN_LEFT,
+  CALIB_SPIN_RIGHT,
+  CALIB_SPIN_SHAKE,
+  CALIB_COMPUTE,
+  CALIB_ENDED
+};
+
 enum CalibStep {
   CALIB_STEP_NONE,
   CALIB_STEP_WAIT_WHITE,
@@ -33,68 +67,50 @@ enum CalibStep {
   CALIB_STEP_DONE
 };
 
-// Máy trạng thái của chương trình Auto PID Calibration tự trị kiểu Gimbal
-enum CalibState {
-  CALIB_IDLE,
-  CALIB_SPIN_LEFT,
-  CALIB_SPIN_RIGHT,
-  CALIB_SPIN_SHAKE,
-  CALIB_COMPUTE,
-  CALIB_ENDED
-};
-
-// Máy trạng thái chương trình thi đấu tự động
-enum CompState {
-  COMP_IDLE,          // Chờ kích hoạt phím nóng
-  COMP_PRIMED,        // Đã khóa mục tiêu, chờ nhấn START để chạy tức thì
-  COMP_RUNNING,       // Đang thực thi chiến thuật tự hành
-  COMP_PAUSED,        // Đang tạm dừng khẩn cấp
-  COMP_STOPPING       // Đang hãm phanh chủ động dừng xe an toàn
-};
-
-struct CompRuntime {
-  CompState state = COMP_IDLE;
-  unsigned long stateStartMs = 0;
-};
-
-// Cấu trúc định nghĩa phần tử Menu tham số
-struct ParamDef {
-  const char* name;
-  int type; // 0: float, 1: int
-};
-
-// Cấu trúc đóng gói toàn bộ dữ liệu phản hồi từ các cảm biến thời gian thực
 struct SensorData {
-  float    roll = 0.0f;       // Góc nghiêng Roll tương đối (đã bù offset)
-  float    pitch = 0.0f;      // Góc nghiêng Pitch tương đối (đã bù offset)
-  float    yaw = 0.0f;        // Góc hướng Yaw tương đối (đã bù offset)
-  float    accelX = 0.0f;     // Gia tốc trục X thô
-  float    accelY = 0.0f;     // Gia tốc trục Y thô
-  float    accelZ = 0.0f;     // Gia tốc trục Z thô
-  uint16_t dist[4] = {9999, 9999, 9999, 9999}; // Khoảng cách 4 Laser VL53L0X (Front, Back, Left, Right)
-  uint16_t line[4] = {0};     // Trạng thái nhị phân 8-bit của 4 mặt cảm biến dò line từ Mega
-  int32_t  enc[4] = {0};      // Số xung Encoder tích lũy của 4 bánh xe gửi từ Mega
-  float    speed[4] = {0.0f}; // Vận tốc RPM thực tế của 4 bánh xe gửi từ Mega
+  float    roll = 0.0f;       
+  float    pitch = 0.0f;      
+  float    yaw = 0.0f;        
+  float    accelX = 0.0f;     
+  float    accelY = 0.0f;     
+  float    accelZ = 0.0f;     
+  uint16_t dist[4] = {9999, 9999, 9999, 9999}; 
+  uint16_t line[4] = {0};     
+  int32_t  enc[4] = {0};      
+  float    speed[4] = {0.0f}; 
 };
 
-// Cấu trúc đóng gói tham số vận hành lưu trữ vĩnh viễn trên bộ nhớ Flash NVS
 struct RobotParams {
-  float    kp = 1.2f;               // Hệ số P của PID kiểm soát tốc độ bánh xe cơ sở
-  float    ki = 0.05f;              // Hệ số I của PID kiểm soát tốc độ bánh xe cơ sở
-  float    kd = 0.3f;               // Hệ số D của PID kiểm soát tốc độ bánh xe cơ sở
-  float    lineKp = 0.8f;           // Hệ số P của thuật toán dò line (Line-Following)
-  float    lineKd = 0.2f;           // Hệ số D của thuật toán dò line (Line-Following)
-  int      baseSpeed = 150;         // Tốc độ di chuyển cơ sở (constrain theo dải an toàn)
-  int      maxSpeed = 220;          // Giới hạn tốc độ tối đa không cho phép vượt qua
-  uint16_t obstacleThresh = 200;    // Khoảng cách phát hiện vật cản (mm) của VL53L0X
-  uint16_t lineThresh = 512;        // Ngưỡng so sánh tối ưu giữa vạch màu và nền sân
-  float    yawOffset = 0.0f;        // Góc lệch tĩnh của trục Yaw dùng để reset tương đối về 0
-  float    rollOffset = 0.0f;       // Góc lệch tĩnh của trục Roll dùng để reset tương đối về 0
-  float    pitchOffset = 0.0f;      // Góc lệch tĩnh của trục Pitch dùng để reset tương đối về 0
-  int      blackCalib = 0;          // Giá trị đo trung bình của vạch Đen thô để tính toán dải động
+  float    kp = 1.00f;               // 0: KP Motor
+  float    ki = 0.08f;               // 1: KI Motor
+  float    kd = 0.00f;               // 2: KD Motor
+  float    lineKp = 0.80f;           // 3: KP Line
+  float    lineKd = 0.20f;           // 4: KD Line
+  int      baseSpeed = 15;           // 5: Base Speed
+  int      maxSpeed = 25;            // 6: Max Speed
+  uint16_t obstacleThresh = 200;     // 7: Obs Thresh mm
+  int      whiteCalib = 100;         // 8: White Calib
+  int      blackCalib = 900;         // 9: Black Calib
+  uint16_t stopPoleDist = 80;        // 10: Stop Pole mm
+  uint16_t stopReceiveDist = 150;    // 11: Stop Recv mm
+  uint16_t bucKeepDist = 150;        // 12: Keep Buc mm
+  uint16_t receiveTimeSec = 10;      // 13: Recv Time sec
+  int      ruloSpeed = 30;           // 14: Rulo Speed
+  uint16_t straightTimeSec = 5;      // 15: Straight Time s (Chạy thẳng Test 2)
+  uint16_t lineThresh = 500;         // Calculated line threshold (White + Black) / 2
+  uint16_t tofOffset = 60;          
+  float    yawOffset = 0.0f;        
+  float    rollOffset = 0.0f;       
+  float    pitchOffset = 0.0f;      
 };
 
-// Cấu trúc lưu trữ trạng thái sức khỏe phần cứng
+struct NewSensorIO {
+  bool proximity[4] = {false, false, false, false}; 
+  bool limit[3]     = {false, false, false};        
+  uint8_t rawPCF1   = 0xFF; 
+  uint8_t rawPCF2   = 0xFF; 
+};
+
 struct HealthStatus {
   bool tcaOK     = false;
   bool mpuOK     = false;
@@ -109,10 +125,3 @@ struct HealthStatus {
   unsigned long lastLineRx = 0;
   unsigned long lastEncRx  = 0;
 };
-
-// Cấu trúc bổ trợ lưu trạng thái các IO mới từ PCF8574
-struct NewSensorIO {
-  bool proximity[4] = {false, false, false, false}; // Trạng thái 4 cảm biến tiệm cận
-  bool limit[3]     = {false, false, false};        // Trạng thái 3 công tắc hành trình
-};
-

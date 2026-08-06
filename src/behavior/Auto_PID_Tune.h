@@ -1,5 +1,5 @@
 #pragma once
-#include "config/global_sync.h"
+#include <Arduino.h>
 
 void calib_begin();
 bool calib_isActive();

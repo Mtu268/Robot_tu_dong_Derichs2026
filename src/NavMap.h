@@ -1,82 +1,61 @@
 #pragma once
 #include <Arduino.h>
-#include "config/robot_types.h" // Sửa đổi đường dẫn include chuẩn PlatformIO từ gốc src/
+#include "config/robot_types.h"
 
 // ============================================================
-//  NavMap.h — Bản đồ node, tìm đường BFS, định vị, điều hướng
-//  NQ Robotics 2026
+//  MAP CONSTANTS & STRUCTS
 // ============================================================
+#ifndef MAX_NODES
+#define MAX_NODES 30
+#endif
 
-extern HardwareSerial MegaSerial;
-extern SensorData     sensor;
-extern RobotParams    params;
-extern float          cf_yaw;
-void lcdLine(int row, String s);
+#ifndef MAX_EDGES_PER_NODE
+#define MAX_EDGES_PER_NODE 6
+#endif
 
-// Khai báo liên kết ngoài tránh lỗi biên dịch cục bộ
-extern void cmdMove(int vx, int vy, int w);
-extern void cmdBrake();
+#ifndef MAX_PATH_LEN
+#define MAX_PATH_LEN 20
+#endif
 
-#define MAX_NODES          32
-#define MAX_EDGES_PER_NODE  6
-#define MAX_PATH_LEN       32
+#ifndef TURN_TOLERANCE_DEG
+#define TURN_TOLERANCE_DEG 1.5f
+#endif
 
-// Ngưỡng cảm biến
-#define JUNCTION_LINE_THRESH   0xF0   
-#define JUNCTION_DEBOUNCE_MS   400    
-#define SLOWDOWN_DIST_MM       250    
-#define STOP_DIST_MM           60     
-#define TURN_TOLERANCE_DEG     3.0f   
-#define TURN_TIMEOUT_MS        4000   
-#define NODE_APPROACH_SPEED    80     
-#define NODE_TRAVEL_SPEED      150    
+#ifndef TURN_TIMEOUT_MS
+#define TURN_TIMEOUT_MS 4000
+#endif
 
 struct NavEdge {
-  uint8_t  toNode;       
-  int16_t  headingDeg;   
-  uint8_t  junctions;    
-  bool     valid;
+  uint8_t toNode;
+  int16_t headingDeg;
+  uint8_t junctions;
+  bool valid;
 };
 
 struct NavNode {
-  char     name[8];                      
-  NavEdge  edges[MAX_EDGES_PER_NODE];
-  uint8_t  edgeCount;
-  bool     valid;
+  const char* name;
+  uint8_t edgeCount;
+  NavEdge edges[MAX_EDGES_PER_NODE];
 };
 
 struct NavPath {
-  uint8_t nodes[MAX_PATH_LEN];  
+  uint8_t nodes[MAX_PATH_LEN];
   uint8_t len;
-  bool    valid;
+  bool valid;
 };
 
-struct LocalizerState {
-  uint8_t  currentNode;        
-  uint8_t  nextNode;           
-  uint8_t  junctionCount;      
-  uint8_t  junctionTarget;     
-  unsigned long lastJunctionMs;
-  bool     atJunction;         
-  bool     moving;
-};
+// Khai báo liên kết ngoài đến dữ liệu cảm biến và lệnh di chuyển của ESP32 Master
+extern SensorData sensor;
+extern void cmdBrake();
+extern void cmdMove(int vx, int vy, int w);
 
+// ============================================================
+//  MAP DATA & INITIALIZER
+// ============================================================
 extern NavNode navNodes[MAX_NODES];
 extern uint8_t navNodeCount;
 
-// ============================================================
-//  MAP BUILDER API
-// ============================================================
-inline uint8_t map_addNode(const char* name) {
-  if(navNodeCount >= MAX_NODES) return 0xFF;
-  uint8_t id = navNodeCount++;
-  strncpy(navNodes[id].name, name, 7);
-  navNodes[id].name[7] = 0;
-  navNodes[id].edgeCount = 0;
-  navNodes[id].valid = true;
-  return id;
-}
-
+// Thêm cạnh 1 chiều
 inline bool map_addEdge(uint8_t from, uint8_t to, int16_t headingDeg, uint8_t junctions) {
   if(from >= navNodeCount || to >= navNodeCount) return false;
   NavNode& n = navNodes[from];
@@ -89,15 +68,78 @@ inline bool map_addEdge(uint8_t from, uint8_t to, int16_t headingDeg, uint8_t ju
   return true;
 }
 
+// Thêm cạnh 2 chiều (heading về là (heading + 180) % 360)
 inline bool map_addEdgeBi(uint8_t a, uint8_t b, int16_t headingAtoB, uint8_t junctions) {
   bool ok = map_addEdge(a, b, headingAtoB, junctions);
   ok &= map_addEdge(b, a, (headingAtoB + 180) % 360, junctions);
   return ok;
 }
 
+// Xóa toàn bộ map
 inline void map_clear() {
   memset(navNodes, 0, sizeof(navNodes));
   navNodeCount = 0;
+}
+
+// Thêm một node mới vào bản đồ tọa độ ảo
+inline uint8_t map_addNode(const char* name) {
+  if (navNodeCount >= MAX_NODES) return 255;
+  navNodes[navNodeCount].name = name;
+  navNodes[navNodeCount].edgeCount = 0;
+  return navNodeCount++;
+}
+
+// Hàm định nghĩa và kết nối toàn bộ hệ thống sơ đồ sân thi đấu 8x8m
+inline void nav_init_arena_map() {
+  map_clear();
+
+  // 1. THÊM CÁC NÚT KHÔNG GIAN THỰC TẾ (MM)
+  uint8_t idA = map_addNode("A"); // (960, 914)  - Trạm Đỏ cánh trái trên
+  uint8_t idB = map_addNode("B"); // (960, 2628) - Trạm Đỏ cánh trái giữa
+  uint8_t idC = map_addNode("C"); // (960, 4000) - Giao điểm tâm cánh trái
+  uint8_t idD = map_addNode("D"); // (960, 5371) - Trạm Đỏ cánh trái dưới
+  uint8_t idE = map_addNode("E"); // (960, 7085) - Trạm Đỏ cánh trái góc dưới
+
+  uint8_t idF = map_addNode("F"); // (4000, 914)  - Trung tâm trên
+  uint8_t idG = map_addNode("G"); // (4000, 1828)
+  uint8_t idH = map_addNode("H"); // (4000, 2971)
+  uint8_t idI = map_addNode("I"); // (4000, 4000) - TÂM SÂN ĐẤU
+  uint8_t idJ = map_addNode("J"); // (4000, 5142)
+  uint8_t idK = map_addNode("K"); // (4000, 6171)
+  uint8_t idL = map_addNode("L"); // (4000, 7085) - Trung tâm dưới
+
+  uint8_t idM = map_addNode("M"); // (7040, 914)  - Trạm Xanh cánh phải trên
+  uint8_t idN = map_addNode("N"); // (7040, 2628) - Trạm Xanh cánh phải giữa
+  uint8_t idO = map_addNode("O"); // (7040, 4000) - Giao điểm tâm cánh phải
+  uint8_t idP = map_addNode("P"); // (7040, 5371) - Trạm Xanh cánh phải dưới
+  uint8_t idQ = map_addNode("Q"); // (7040, 7085) - Trạm Xanh cánh phải góc dưới
+
+  // 2. KẾT NỐI ĐƯỜNG CHẠY 2 CHIỀU (Y: 0độ=Bắc, 90độ=Đông, 180độ=Nam, 270độ=Tây)
+  // Kết nối Cột biên trái (A <-> B <-> C <-> D <-> E) dọc hướng Nam (180 độ)
+  map_addEdgeBi(idA, idB, 180, 0); 
+  map_addEdgeBi(idB, idC, 180, 0);
+  map_addEdgeBi(idC, idD, 180, 0);
+  map_addEdgeBi(idD, idE, 180, 0);
+
+  // Kết nối Cột biên phải (M <-> N <-> O <-> P <-> Q) dọc hướng Nam (180 độ)
+  map_addEdgeBi(idM, idN, 180, 0);
+  map_addEdgeBi(idN, idO, 180, 0);
+  map_addEdgeBi(idO, idP, 180, 0);
+  map_addEdgeBi(idP, idQ, 180, 0);
+
+  // Kết nối Cột trục trung tâm dọc (F <-> G <-> H <-> I <-> J <-> K <-> L)
+  map_addEdgeBi(idF, idG, 180, 0);
+  map_addEdgeBi(idG, idH, 180, 0);
+  map_addEdgeBi(idH, idI, 180, 0);
+  map_addEdgeBi(idI, idJ, 180, 0);
+  map_addEdgeBi(idJ, idK, 180, 0);
+  map_addEdgeBi(idK, idL, 180, 0);
+
+  // Kết nối đường ngang xương sống cắt ngang tâm sân (C <-> I <-> O) hướng Đông (90 độ)
+  map_addEdgeBi(idC, idI, 90, 1);  
+  map_addEdgeBi(idI, idO, 90, 1);  
+
+  Serial.println("[NAV_MAP] Đã khởi tạo thành công sơ đồ sân thi đấu Robocon 8x8m!");
 }
 
 // ============================================================
@@ -115,6 +157,7 @@ inline NavPath map_findPath(uint8_t startNode, uint8_t goalNode) {
     return result;
   }
 
+  // BFS với queue đơn giản
   uint8_t parent[MAX_NODES];
   bool    visited[MAX_NODES];
   uint8_t queue[MAX_NODES];
@@ -141,6 +184,7 @@ inline NavPath map_findPath(uint8_t startNode, uint8_t goalNode) {
 
   if(!found) return result;
 
+  // Truy vết path ngược
   uint8_t tmp[MAX_PATH_LEN];
   int     cnt = 0;
   uint8_t cur = goalNode;
@@ -149,6 +193,7 @@ inline NavPath map_findPath(uint8_t startNode, uint8_t goalNode) {
     cur = parent[cur];
   }
 
+  // Đảo ngược
   for(int i = 0; i < cnt; i++)
     result.nodes[i] = tmp[cnt - 1 - i];
   result.len   = cnt;
@@ -156,6 +201,7 @@ inline NavPath map_findPath(uint8_t startNode, uint8_t goalNode) {
   return result;
 }
 
+// Tìm edge từ node A đến node B
 inline const NavEdge* map_getEdge(uint8_t from, uint8_t to) {
   if(from >= navNodeCount) return nullptr;
   for(int i = 0; i < navNodes[from].edgeCount; i++) {
@@ -187,12 +233,13 @@ struct TurnController {
   void update() {
     if(state != TURN_RUNNING) return;
 
+    // Tính lỗi góc (normalize -180..180)
     float err = targetDeg - sensor.yaw;
     while(err >  180) err -= 360;
     while(err < -180) err += 360;
 
     if(fabsf(err) <= TURN_TOLERANCE_DEG) {
-      cmdBrake(); 
+      cmdBrake(); // gọi hàm phanh nội bộ của ESP32 Master để ngắt PID và dập tắt điện áp
       state = TURN_DONE;
       Serial.printf("[TURN] Done, err=%.2f\n", err);
       return;
@@ -205,77 +252,16 @@ struct TurnController {
       return;
     }
 
+    // Tốc độ quay tỉ lệ với lỗi
     int w = constrain((int)(err * 1.5f), -100, 100);
-    if(abs(w) < 30) w = (w > 0) ? 30 : -30; 
+    if(abs(w) < 30) w = (w > 0) ? 30 : -30; // tốc độ tối thiểu
 
     cmdMove(0, 0, w);
   }
 
-  bool isDone()    const { return state == TURN_DONE || state == TURN_TIMEOUT; }
-  bool isSuccess() const { return state == TURN_DONE; }
+  bool isDone() {
+    return state == TURN_DONE || state == TURN_TIMEOUT;
+  }
 };
 
 extern TurnController turnCtrl;
-
-inline int speedMgr_getSpeed(uint8_t junctionsDone, uint8_t junctionTarget) {
-  int remaining = junctionTarget - junctionsDone;
-  int travelSpeed = constrain(params.baseSpeed, 0, params.maxSpeed);
-  int approachSpeed = constrain(NODE_APPROACH_SPEED, 0, params.maxSpeed);
-
-  if(remaining > 1) return travelSpeed;
-  uint16_t distFront = sensor.dist[0];
-  if(distFront < STOP_DIST_MM)    return 0;
-  if(distFront < SLOWDOWN_DIST_MM) return approachSpeed;
-  return travelSpeed;
-}
-
-// ============================================================
-//  LINE FOLLOWING với heading correction
-// ============================================================
-static float _navLineLastErr = 0;
-static float _navYawRef      = 0;
-
-inline void nav_setYawRef(float ref) { _navYawRef = ref; _navLineLastErr = 0; }
-
-inline void nav_followLine(int baseSpeed) {
-  int speed = constrain(baseSpeed, 0, params.maxSpeed);
-  if(speed == 0) { cmdBrake(); return; }
-
-  uint16_t lf = sensor.line[0];
-  float lineSteer = 0;
-  if(lf > 0) {
-    float w=0, t=0;
-    for(int i=0; i<8; i++){ int b=(lf>>i)&1; w+=b*(i-3.5f); t+=b; }
-    float err = (t > 0) ? w/t : 0;
-    lineSteer = params.lineKp * err + params.lineKd * (err - _navLineLastErr);
-    _navLineLastErr = err;
-  }
-
-  float yawErr   = _navYawRef - sensor.yaw;
-  while(yawErr >  180) yawErr -= 360;
-  while(yawErr < -180) yawErr += 360;
-  float yawSteer = yawErr * 1.2f;
-
-  int w = constrain((int)(lineSteer * 60 + yawSteer), -80, 80);
-  cmdMove(0, speed, w);
-}
-
-// ============================================================
-//  JUNCTION DETECTOR
-// ============================================================
-static unsigned long _lastJunctionMs = 0;
-static bool          _prevAtJunction = false;
-
-inline bool junction_detect() {
-  uint16_t lf = sensor.line[0];
-  bool atJunc = (lf >= JUNCTION_LINE_THRESH);
-  unsigned long now = millis();
-
-  if(atJunc && !_prevAtJunction && (now - _lastJunctionMs > JUNCTION_DEBOUNCE_MS)) {
-    _prevAtJunction = true;
-    _lastJunctionMs = now;
-    return true;  
-  }
-  if(!atJunc) _prevAtJunction = false;
-  return false;
-}

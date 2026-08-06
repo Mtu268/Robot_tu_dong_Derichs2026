@@ -1,12 +1,14 @@
-#include "Auto_PID_Tune.h"
-#include "../config/global_sync.h"
+#include "behavior/Auto_PID_Tune.h"
+#include "config/global_sync.h"
 
-// Các biến lưu trữ nội bộ của tiến trình calib
 static float peakCCWYawRate = 0.0f;
 static float peakCWYawRate = 0.0f;
 static float shakeMaxAmplitude = 0.0f;
 static float startingYaw = 0.0f;
 static unsigned long calibStepTimer = 0;
+
+static float currentYawDelta = 0.0f;
+static float currentShakeAmp = 0.0f;
 
 void calib_begin() {
   calibState = CALIB_SPIN_LEFT;
@@ -16,35 +18,29 @@ void calib_begin() {
   peakCWYawRate = 0.0f;
   shakeMaxAmplitude = 0.0f;
   startingYaw = sensor.yaw;
-
-  lcdLine(0, "=== AUTO PID CALIB ===");
-  lcdLine(1, "Step 1/3: Spin Left ");
-  lcdLine(2, "Measuring CCW Rate  ");
-  lcdLine(3, "[STOP] to Escape    ");
+  currentYawDelta = 0.0f;
+  currentShakeAmp = 0.0f;
+  Serial.println("[AUTO_CALIB] Khởi động tiến trình...");
 }
 
-bool calib_isActive() { 
-  return calibState != CALIB_IDLE; 
+bool calib_isActive() {
+  return calibState != CALIB_IDLE;
 }
 
 void calib_update() {
   if (!calib_isActive()) return;
   unsigned long elapsed = millis() - calibStepTimer;
-  char buf[21];
 
   switch (calibState) {
     case CALIB_SPIN_LEFT: {
-      cmdMove(0, 0, 25); // CCW Spin gentle
+      cmdMove(0, 0, 25); 
       float rate = sensor.yaw - startingYaw;
       if (rate > peakCCWYawRate) peakCCWYawRate = rate;
-
-      lcdLine(1, "Step 1/3: Spin Left");
-      snprintf(buf, 21, "Yaw Delta: %5.1f", rate);
-      lcdLine(2, buf);
+      currentYawDelta = rate; 
 
       if (elapsed > 800) {
         cmdBrake();
-        delay(200);
+        delay(100); 
         calibState = CALIB_SPIN_RIGHT;
         calibStepTimer = millis();
         startingYaw = sensor.yaw;
@@ -53,17 +49,14 @@ void calib_update() {
     }
 
     case CALIB_SPIN_RIGHT: {
-      cmdMove(0, 0, -25); // CW Spin gentle
+      cmdMove(0, 0, -25); 
       float rate = startingYaw - sensor.yaw;
       if (rate > peakCWYawRate) peakCWYawRate = rate;
-
-      lcdLine(1, "Step 2/3: Spin Right");
-      snprintf(buf, 21, "Yaw Delta: %5.1f", rate);
-      lcdLine(2, buf);
+      currentYawDelta = rate; 
 
       if (elapsed > 800) {
         cmdBrake();
-        delay(200);
+        delay(100); 
         calibState = CALIB_SPIN_SHAKE;
         calibStepTimer = millis();
         startingYaw = sensor.yaw;
@@ -72,13 +65,17 @@ void calib_update() {
     }
 
     case CALIB_SPIN_SHAKE: {
-      if (elapsed < 200)       cmdMove(0, 0, 30);
-      else if (elapsed < 400)  cmdMove(0, 0, -30);
-      else if (elapsed < 600)  cmdMove(0, 0, 30);
-      else if (elapsed < 800)  cmdMove(0, 0, -30);
-      else if (elapsed < 1000) cmdMove(0, 0, 30);
-      else if (elapsed < 1200) cmdMove(0, 0, -30);
-      else {
+      int interval = elapsed / 200;
+      int sub_elapsed = elapsed % 200;
+      int direction = (interval % 2 == 0) ? 1 : -1;
+
+      if (sub_elapsed < 120) {
+        cmdMove(0, 0, direction * 25); 
+      } else {
+        cmdBrake();
+      }
+
+      if (elapsed >= 1200) {
         cmdBrake();
         calibState = CALIB_COMPUTE;
         calibStepTimer = millis();
@@ -86,15 +83,15 @@ void calib_update() {
 
       float amp = abs(sensor.yaw - startingYaw);
       if (amp > shakeMaxAmplitude) shakeMaxAmplitude = amp;
-
-      lcdLine(1, "Step 3/3: Gym Shake ");
-      snprintf(buf, 21, "Amplitude: %5.1f", amp);
-      lcdLine(2, buf);
+      currentShakeAmp = amp; 
       break;
     }
 
     case CALIB_COMPUTE: {
-      float calculated_kp = 1.6f * (12.0f / shakeMaxAmplitude);
+      float responseIndex = (peakCCWYawRate + peakCWYawRate) / 2.0f;
+      if (responseIndex < 5.0f) responseIndex = 5.0f; 
+
+      float calculated_kp = 1.6f * (12.0f / (shakeMaxAmplitude > 0.1f ? shakeMaxAmplitude : 1.0f));
       float calculated_ki = calculated_kp * 0.08f;
 
       params.kp = constrain(calculated_kp, 0.40f, 3.50f);
@@ -102,24 +99,13 @@ void calib_update() {
       params.kd = 0.0f; 
 
       saveParams(); 
-
       calibState = CALIB_ENDED;
       calibStepTimer = millis();
       break;
     }
 
-    case CALIB_ENDED: {
-      lcdLine(0, "=== CALIB DONE ===");
-      snprintf(buf, 21, "Kp Motor: %6.3f", params.kp);
-      lcdLine(1, buf);
-      snprintf(buf, 21, "Ki Motor: %6.3f", params.ki);
-      lcdLine(2, buf);
-      lcdLine(3, "[BACK] to main menu");
-      break;
-    }
-    
-    default:
-      break;
+    case CALIB_ENDED: break;
+    default: break;
   }
 }
 
@@ -131,5 +117,44 @@ void calib_handleBtn(int delta, bool sel, bool bk) {
 }
 
 void calib_updateLCD() {
-  // Được vẽ trực tiếp thời gian thực trong calib_update()
+  char buf[21];
+  lcdLine(0, "=== AUTO PID CALIB ===");
+  
+  switch (calibState) {
+    case CALIB_IDLE:
+      lcdLine(1, "System Idle         ");
+      lcdLine(2, "                    ");
+      lcdLine(3, "                    ");
+      break;
+    case CALIB_SPIN_LEFT:
+      lcdLine(1, "Step 1/3: Spin Left ");
+      snprintf(buf, 21, "Yaw Delta: %5.1f    ", currentYawDelta);
+      lcdLine(2, buf);
+      lcdLine(3, "[STOP] to Escape    ");
+      break;
+    case CALIB_SPIN_RIGHT:
+      lcdLine(1, "Step 2/3: Spin Right");
+      snprintf(buf, 21, "Yaw Delta: %5.1f    ", currentYawDelta);
+      lcdLine(2, buf);
+      lcdLine(3, "[STOP] to Escape    ");
+      break;
+    case CALIB_SPIN_SHAKE:
+      lcdLine(1, "Step 3/3: Gym Shake ");
+      snprintf(buf, 21, "Amplitude: %5.1f    ", currentShakeAmp);
+      lcdLine(2, buf);
+      lcdLine(3, "[STOP] to Escape    ");
+      break;
+    case CALIB_COMPUTE:
+      lcdLine(1, "Computing Gains...  ");
+      lcdLine(2, "Please wait...      ");
+      lcdLine(3, "                    ");
+      break;
+    case CALIB_ENDED:
+      snprintf(buf, 21, "Kp Motor: %6.3f     ", params.kp);
+      lcdLine(1, buf);
+      snprintf(buf, 21, "Ki Motor: %6.3f     ", params.ki);
+      lcdLine(2, buf);
+      lcdLine(3, "[BACK] to main menu ");
+      break;
+  }
 }
