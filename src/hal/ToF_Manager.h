@@ -1,8 +1,9 @@
 #pragma once
-#include "config/global_sync.h"
+#include <Arduino.h>
 
+bool tcaSelect(uint8_t ch);
+void i2c_bus_clear();
+bool init_single_sensor(int i);
 bool tof_init();
-void tof_read_f_task(void* pv);
-void tof_read_b_task(void* pv);
-void tof_read_l_task(void* pv);
-void tof_read_r_task(void* pv);
+void read_single_tof(int idx, uint8_t tcaCh);
+void tof_read_task(void* pv);

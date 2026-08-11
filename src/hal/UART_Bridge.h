@@ -1,9 +1,6 @@
 #pragma once
-#include "config/global_sync.h"
+#include <Arduino.h>
 
-#define MEGA_RX     16
-#define MEGA_TX     17
-#define MEGA_BAUD   115200
-
-void uart_init();
+void sendToMega(String cmd);
+void parseMegaHighSpeedData(String raw);
 void uart_task(void* pv);

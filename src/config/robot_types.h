@@ -8,26 +8,21 @@ struct ParamDef {
 
 enum MenuState {
   MENU_MAIN,          
-  MENU_AUTO_CALIB,    
   MENU_AUTO,          
   MENU_AUTO_RUNNING,  
   MENU_MONITOR,       
   MENU_PARAMS,        
   MENU_PARAMS_EDIT,   
-  MENU_CALIB,         
-  MENU_CALIB_RUN,     
   MENU_STATUS,        
   MENU_COMP,          
   MENU_COMP_ASSIGN,
   MENU_TEST_IO,
-  MENU_TEST2_STEPS,    // Danh sách 19 step test 2
-  MENU_TEST2_EDIT_STEP // Hiệu chỉnh tốc độ & thời gian cho step đã chọn
-};
-
-// Cấu trúc thông số cho từng bước trong chương trình Test 2
-struct TestStepConfig {
-  int   speed;    // Tốc độ di chuyển (0 - 255)
-  float timeSec;  // Thời gian thực thi (giây)
+  MENU_CHUAN_STEPS,
+  MENU_CHUAN_EDIT_STEP,
+  MENU_TEST2_STEPS,    
+  MENU_TEST2_EDIT_STEP,
+  MENU_TEST3_STEPS,
+  MENU_TEST3_EDIT_STEP
 };
 
 enum RobotMode {
@@ -48,23 +43,9 @@ struct CompRuntime {
   unsigned long stateStartMs = 0;
 };
 
-enum CalibState {
-  CALIB_IDLE,
-  CALIB_SPIN_LEFT,
-  CALIB_SPIN_RIGHT,
-  CALIB_SPIN_SHAKE,
-  CALIB_COMPUTE,
-  CALIB_ENDED
-};
-
-enum CalibStep {
-  CALIB_STEP_NONE,
-  CALIB_STEP_WAIT_WHITE,
-  CALIB_STEP_SHOW_WHITE,
-  CALIB_STEP_PROMPT_BLACK,
-  CALIB_STEP_WAIT_BLACK,
-  CALIB_STEP_SHOW_BLACK,
-  CALIB_STEP_DONE
+struct TestStepConfig {
+  int   speed;    
+  float timeSec;  
 };
 
 struct SensorData {
@@ -74,30 +55,28 @@ struct SensorData {
   float    accelX = 0.0f;     
   float    accelY = 0.0f;     
   float    accelZ = 0.0f;     
-  uint16_t dist[4] = {9999, 9999, 9999, 9999}; 
-  uint16_t line[4] = {0};     
+  uint16_t dist[4] = {9999, 9999, 9999, 9999}; // Front, Back, Left, Right
+  uint16_t line[4] = {0};                      // line[0] = 5-bit CTRT5000L
   int32_t  enc[4] = {0};      
   float    speed[4] = {0.0f}; 
 };
 
 struct RobotParams {
-  float    kp = 1.00f;               // 0: KP Motor
-  float    ki = 0.08f;               // 1: KI Motor
-  float    kd = 0.00f;               // 2: KD Motor
-  float    lineKp = 0.80f;           // 3: KP Line
-  float    lineKd = 0.20f;           // 4: KD Line
-  int      baseSpeed = 15;           // 5: Base Speed
-  int      maxSpeed = 25;            // 6: Max Speed
-  uint16_t obstacleThresh = 200;     // 7: Obs Thresh mm
-  int      whiteCalib = 100;         // 8: White Calib
-  int      blackCalib = 900;         // 9: Black Calib
-  uint16_t stopPoleDist = 80;        // 10: Stop Pole mm
-  uint16_t stopReceiveDist = 150;    // 11: Stop Recv mm
-  uint16_t bucKeepDist = 150;        // 12: Keep Buc mm
-  uint16_t receiveTimeSec = 10;      // 13: Recv Time sec
-  int      ruloSpeed = 30;           // 14: Rulo Speed
-  uint16_t straightTimeSec = 5;      // 15: Straight Time s (Chạy thẳng Test 2)
-  uint16_t lineThresh = 500;         // Calculated line threshold (White + Black) / 2
+  float    kp = 1.00f;               
+  float    ki = 0.08f;               
+  float    kd = 0.00f;               
+  float    lineKp = 0.80f;           
+  float    lineKd = 0.20f;           
+  int      baseSpeed = 15;           
+  int      maxSpeed = 25;            
+  uint16_t obstacleThresh = 200;     
+  uint16_t stopPoleDist = 80;        
+  uint16_t stopReceiveDist = 150;    
+  uint16_t bucKeepDist = 150;        
+  uint16_t receiveTimeSec = 10;      
+  int      ruloSpeed = 30;           
+  uint16_t straightTimeSec = 5;      
+  uint16_t targetBallCount = 3;      
   uint16_t tofOffset = 60;          
   float    yawOffset = 0.0f;        
   float    rollOffset = 0.0f;       
@@ -109,6 +88,11 @@ struct NewSensorIO {
   bool limit[3]     = {false, false, false};        
   uint8_t rawPCF1   = 0xFF; 
   uint8_t rawPCF2   = 0xFF; 
+
+  bool ballInHopper  = false;  // PCF2 P6
+  bool ballAtOutlet  = false;  // PCF2 P7
+  uint16_t dispensedCount = 0; 
+  bool hopperHasBall = true;   
 };
 
 struct HealthStatus {

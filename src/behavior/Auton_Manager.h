@@ -2,15 +2,6 @@
 #include <Arduino.h>
 #include "config/robot_types.h"
 
-extern HardwareSerial MegaSerial;
-extern SensorData     sensor;
-extern RobotParams    params;
-extern float          cf_yaw;
-extern volatile bool  preciseMoveActive;
-
-#define BALL_RECEIVE_PIN 35
-#define POLE_CHECK_PIN   36
-
 #ifndef TOTAL_ASSIGNABLE
 #define TOTAL_ASSIGNABLE 14
 #endif
@@ -31,9 +22,7 @@ extern float ramped_vy;
 extern float ramped_w;
 extern bool relayTestState;
 
-extern int selectedKho;
-extern bool selectedPoles[6];
-extern int  targetPoleCursor;
+extern CompRuntime comp;
 
 void comp_prime_global(int button, int target);
 void comp_start();
@@ -45,11 +34,9 @@ void comp_update();
 void comp_updateLCD();
 bool auton_handleInput(int delta, bool sel, bool bk);
 
-void setRelay(int channel, bool state);
-void setServo(int channel, int angle);
-void setRuloSpeed(int speed);
-void movePreciseRotations(float fl, float fr, float rl, float rr);
-void cmdMoveDistanceCM(float dx_cm, float dy_cm, float speed_cms);
-void cmdMoveRamped(int target_vx, int target_vy, int target_w);
+bool auton_processDispenseBall(int targetCount);
+bool auton_processReceiveBall();
+void auton_resetDispenseState();
+void auton_resetReceiveState();
 
 void executeAutonTask();

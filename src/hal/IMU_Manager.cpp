@@ -24,12 +24,17 @@ static void writeRegister(uint8_t reg, uint8_t val) {
   Wire1.endTransmission();
 }
 
-void imu_reset_yaw() {
-  rawYawAccum = 0.0f;
+void resetIMUToZero() {
+  if (xSemaphoreTake(sensorMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+    rawYawAccum = 0.0f;
+    sensor.yaw  = 0.0f;
+    xSemaphoreGive(sensorMutex);
+  }
+  Serial.println(F("[HAL_IMU] Yaw reference reset to 0.0 deg."));
 }
 
 bool imu_init() {
-  Wire1.begin(SDA1_PIN, SCL1_PIN, 400000);
+  Wire1.begin(I2C1_SDA_PIN, I2C1_SCL_PIN, 400000);
   Wire1.setTimeOut(4); 
   delay(10);
 
@@ -56,12 +61,12 @@ bool imu_init() {
     uint8_t who = Wire1.read();
     Serial.printf("[HAL_IMU] MPU WHO_AM_I: 0x%02X - Initialized OK!\n", who);
   } else {
-    Serial.println("[HAL_IMU] MPU9250 FAILED on I2C_1!");
+    Serial.println(F("[HAL_IMU] MPU9250 FAILED on I2C_1!"));
     health.mpuOK = false;
     return false;
   }
 
-  Serial.println("[HAL_IMU] Measuring Gyro static bias (400 samples)... KEEP ROBOT STILL!");
+  Serial.println(F("[HAL_IMU] Measuring Gyro static bias (400 samples)... KEEP ROBOT STILL!"));
   long sum_gx = 0, sum_gy = 0, sum_gz = 0;
   int sampleCount = 400; 
   int validSamples = 0;
@@ -134,17 +139,17 @@ void imu_read_task(void* pv) {
 
             float gx = ((float)raw_gx - bias_gx) / 16.4f;
             float gy = ((float)raw_gy - bias_gy) / 16.4f;
-            // Đảo dấu gz để khi xoay PHẢI (Clockwise) góc Yaw TĂNG DƯƠNG
+            // Clockwise rotation increases positive Yaw
             float gz = -(((float)raw_gz - bias_gz) / 16.4f);
 
             float ax = (float)raw_ax / 2048.0f;
             float ay = (float)raw_ay / 2048.0f;
             float az = (float)raw_az / 2048.0f;
 
-            // Lọc nhiễu nhỏ (Deadband) cho Gyro
-            if (abs(gz) < 0.25f) gz = 0.0f;
-            if (abs(gx) < 0.20f) gx = 0.0f;
-            if (abs(gy) < 0.20f) gy = 0.0f;
+            // Small deadband filtering
+            if (fabs(gz) < 0.25f) gz = 0.0f;
+            if (fabs(gx) < 0.20f) gx = 0.0f;
+            if (fabs(gy) < 0.20f) gy = 0.0f;
 
             rawYawAccum += gz * dt;
             cf_yaw = rawYawAccum;
@@ -177,7 +182,7 @@ void imu_read_task(void* pv) {
         consecutiveFails++;
         if (consecutiveFails >= 30) {
           health.mpuOK = false;
-          Serial.println("[HAL_IMU] MPU9250 communication lost! Reconnecting...");
+          Serial.println(F("[HAL_IMU] MPU9250 communication lost! Reconnecting..."));
         }
       }
     } else {
@@ -209,13 +214,13 @@ void imu_read_task(void* pv) {
           filterRoll = 0.0f;
           filterPitch = 0.0f;
           lastTime = micros();
-          Serial.println("[HAL_IMU] MPU9250 RECOVERY SUCCESSFUL!");
+          Serial.println(F("[HAL_IMU] MPU9250 RECOVERY SUCCESSFUL!"));
         }
       }
       vTaskDelay(pdMS_TO_TICKS(100));
     }
 
-    vTaskDelay(pdMS_TO_TICKS(20));
+    vTaskDelay(pdMS_TO_TICKS(10));
 #endif
   }
 }
