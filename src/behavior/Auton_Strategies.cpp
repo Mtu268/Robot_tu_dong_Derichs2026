@@ -117,7 +117,7 @@ static int getSmoothYawCorrection(float refDeg, bool isTurningInPlace = false) {
   int mag = (int)fabs(targetW);
 
   if (isTurningInPlace) {
-    if (mag < 32) mag = 32; // Increased minimum turning power to 32 PWM for strong final rotation
+    if (mag < 32) mag = 32; // Strong minimum turning power for final rotation
     int sign = (targetW >= 0) ? 1 : -1;
     return constrain(sign * mag, -100, 100);
   }
@@ -125,26 +125,15 @@ static int getSmoothYawCorrection(float refDeg, bool isTurningInPlace = false) {
   return constrain((int)targetW, -85, 85);
 }
 
-// Distance holding for DISPENSING: target 30mm with +-10mm deadband (20mm to 40mm window)
+// Distance holding while strafing/moving: target 30mm with +-10mm deadband
 static int getDispenseHoldSpeed(uint16_t currentDist, uint16_t targetDist = 30) {
   int err = (int)currentDist - (int)targetDist;
-  
   if (abs(err) <= 10) return 0; // Deadband window: 20mm to 40mm -> 0 speed
   
   int sign = (err > 0) ? 1 : -1;
   int effectiveErr = abs(err) - 10;
-  int spd = 22 + (int)(effectiveErr * 1.0f); // Boosted minimum speed to 22 PWM
+  int spd = 22 + (int)(effectiveErr * 1.0f);
   return sign * constrain(spd, 22, 38);
-}
-
-// Distance holding for RECEIVING: target < 10mm
-static int getReceiveHoldSpeed(uint16_t currentDist) {
-  if (currentDist <= 10) return 0; // Target reached: < 10mm -> Stop
-  
-  // Need to move closer (backward/towards receive wall)
-  int err = (int)currentDist - 10;
-  int spd = 24 + (int)(err * 0.8f); // Strong drive to reach <10mm
-  return -constrain(spd, 24, 38); // Negative velocity to move backward towards receive wall
 }
 
 static int chuanStep = 1;
@@ -260,7 +249,7 @@ void runProgram_ChuongTrinhChuan() {
       break;
     }
 
-    // Step 4: Diagonal approach to corner - Boosted power at final approach (28 PWM min)
+    // Step 4: Diagonal approach to corner
     case 4: {
       int spd = chuanSteps[3].speed;
 
@@ -286,7 +275,7 @@ void runProgram_ChuongTrinhChuan() {
       break;
     }
 
-    // Step 5: Dispense ball with 30 +- 10mm front wall holding
+    // Step 5: Dispense ball (Center line -> Touch <10mm -> Back off >20mm -> Dispense 3)
     case 5: {
       int spd = chuanSteps[4].speed;
 
@@ -307,7 +296,6 @@ void runProgram_ChuongTrinhChuan() {
         uint8_t l5 = sensor.line[0];
         uint8_t blackMask = (~l5) & 0x1F;
         int vxAlign = 0;
-        int vyAlign = getDispenseHoldSpeed(sensor.dist[0], 30);
 
         if ((blackMask & 0x04) != 0) {
           vxAlign = 0;
@@ -319,16 +307,32 @@ void runProgram_ChuongTrinhChuan() {
           vxAlign = 28;
         }
 
-        if (vxAlign == 0 && vyAlign == 0) {
+        if (vxAlign == 0) {
           cmdBrake();
-          auton_resetDispenseState();
-          chuanSubPhase = 3;
+          chuanSubPhase = 3; // Advance to touch wall < 10mm
         } else {
-          cmdMove(vxAlign, vyAlign, getSmoothYawCorrection(chuanStartYaw));
+          cmdMove(vxAlign, 0, getSmoothYawCorrection(chuanStartYaw));
         }
       }
       else if (chuanSubPhase == 3) {
-        cmdMove(0, 0, 0);
+        if (sensor.dist[0] > 10) {
+          cmdMove(0, 28, getSmoothYawCorrection(chuanStartYaw)); // Touch forward < 10mm
+        } else {
+          cmdBrake();
+          chuanSubPhase = 4; // Touch complete, proceed to back off > 20mm
+        }
+      }
+      else if (chuanSubPhase == 4) {
+        if (sensor.dist[0] <= 20) {
+          cmdMove(0, -28, getSmoothYawCorrection(chuanStartYaw)); // Back off > 20mm
+        } else {
+          cmdBrake();
+          auton_resetDispenseState();
+          chuanSubPhase = 5; // Back off complete, start dispensing
+        }
+      }
+      else if (chuanSubPhase == 5) {
+        cmdMove(0, 0, 0); // Lock stationary
         if (auton_processDispenseBall(3)) {
           cmdBrake();
           chuanStep = 6;
@@ -338,7 +342,7 @@ void runProgram_ChuongTrinhChuan() {
       break;
     }
 
-    // Step 6: Dispense ball with 30 +- 10mm front wall holding
+    // Step 6: Strafe right -> Detect black line -> Center on line -> Brake -> Proceed to Step 7 (No ball dispensing)
     case 6: {
       int spd = chuanSteps[5].speed;
 
@@ -349,8 +353,8 @@ void runProgram_ChuongTrinhChuan() {
       else if (chuanSubPhase == 1) {
         int vyHold = getDispenseHoldSpeed(sensor.dist[0], 30);
         cmdMove(spd, vyHold, getSmoothYawCorrection(chuanStartYaw));
-        uint8_t blackMask = (~sensor.line[0]) & 0x1F;
 
+        uint8_t blackMask = (~sensor.line[0]) & 0x1F;
         if ((millis() - chuanTimerMs >= 1000) && (blackMask != 0)) {
           chuanSubPhase = 2;
         }
@@ -359,7 +363,7 @@ void runProgram_ChuongTrinhChuan() {
         uint8_t l5 = sensor.line[0];
         uint8_t blackMask = (~l5) & 0x1F;
         int vxAlign = 0;
-        int vyAlign = getDispenseHoldSpeed(sensor.dist[0], 30);
+        int vyHold = getDispenseHoldSpeed(sensor.dist[0], 30);
 
         if ((blackMask & 0x04) != 0) {
           vxAlign = 0;
@@ -368,36 +372,38 @@ void runProgram_ChuongTrinhChuan() {
         } else if (blackMask & 0x03) {
           vxAlign = 28;
         } else {
-          vxAlign = 28; 
+          vxAlign = 28; // Creep right
         }
 
-        if (vxAlign == 0 && vyAlign == 0) {
+        if (vxAlign == 0) {
           cmdBrake();
+          chuanSubActionTimerMs = millis();
+          chuanSubPhase = 3;
+        } else {
+          cmdMove(vxAlign, vyHold, getSmoothYawCorrection(chuanStartYaw));
+        }
+      }
+      else if (chuanSubPhase == 3) {
+        cmdBrake();
+        if (millis() - chuanSubActionTimerMs >= 300) {
           chuanStep = 7;
           chuanSubPhase = 0;
-        } else {
-          cmdMove(vxAlign, vyAlign, getSmoothYawCorrection(chuanStartYaw));
         }
       }
       break;
     }
 
-    // Step 7: Receive ball area - Reverse to < 10mm from back wall with boosted approach
+    // Step 7: Receive ball area - Reverse to < 10mm from back wall -> Stop stationary -> Receive
     case 7: {
       int spd = chuanSteps[6].speed;
 
       if (chuanSubPhase == 0) {
-        int vyHold = getReceiveHoldSpeed(sensor.dist[1]);
-        if (sensor.dist[1] > 100) {
-          vyHold = -max(spd, 28);
-        }
-
-        if (vyHold == 0) {
+        if (sensor.dist[1] > 10) {
+          cmdMove(0, -max(spd, 28), getSmoothYawCorrection(chuanStartYaw)); // Reverse to <10mm
+        } else {
           cmdBrake();
           auton_resetReceiveState();
           chuanSubPhase = 1;
-        } else {
-          cmdMove(0, vyHold, getSmoothYawCorrection(chuanStartYaw));
         }
       }
       else if (chuanSubPhase == 1) {
@@ -411,25 +417,28 @@ void runProgram_ChuongTrinhChuan() {
       break;
     }
 
-    // Step 8: Dispense ball after receiving - Target 30 +- 10mm
+    // Step 8: Dispense ball after receiving (Touch <10mm -> Back off >20mm -> Dispense 3)
     case 8: {
       int spd = chuanSteps[7].speed;
 
       if (chuanSubPhase == 0) {
-        int vyHold = getDispenseHoldSpeed(sensor.dist[0], 30);
-        if (sensor.dist[0] > 100) {
-          vyHold = max(spd, 28);
-        }
-
-        if (vyHold == 0) {
-          cmdBrake();
-          auton_resetDispenseState();
-          chuanSubPhase = 1;
+        if (sensor.dist[0] > 10) {
+          cmdMove(0, max(spd, 28), getSmoothYawCorrection(chuanStartYaw)); // Approach front wall < 10mm
         } else {
-          cmdMove(0, vyHold, getSmoothYawCorrection(chuanStartYaw));
+          cmdBrake();
+          chuanSubPhase = 1;
         }
       }
       else if (chuanSubPhase == 1) {
+        if (sensor.dist[0] <= 20) {
+          cmdMove(0, -28, getSmoothYawCorrection(chuanStartYaw)); // Back off > 20mm
+        } else {
+          cmdBrake();
+          auton_resetDispenseState();
+          chuanSubPhase = 2;
+        }
+      }
+      else if (chuanSubPhase == 2) {
         cmdMove(0, 0, 0); // Lock brakes completely stationary
         if (auton_processDispenseBall(3)) {
           cmdBrake();
@@ -440,7 +449,7 @@ void runProgram_ChuongTrinhChuan() {
       break;
     }
 
-    // Step 9: Dispense ball - Target 30 +- 10mm
+    // Step 9: Dispense ball (Center line -> Touch <10mm -> Back off >20mm -> Dispense 3)
     case 9: {
       int spd = chuanSteps[8].speed;
 
@@ -461,7 +470,6 @@ void runProgram_ChuongTrinhChuan() {
         uint8_t l5 = sensor.line[0];
         uint8_t blackMask = (~l5) & 0x1F;
         int vxAlign = 0;
-        int vyAlign = getDispenseHoldSpeed(sensor.dist[0], 30);
 
         if ((blackMask & 0x04) != 0) {
           vxAlign = 0;
@@ -473,15 +481,31 @@ void runProgram_ChuongTrinhChuan() {
           vxAlign = 28; 
         }
 
-        if (vxAlign == 0 && vyAlign == 0) {
+        if (vxAlign == 0) {
           cmdBrake();
-          auton_resetDispenseState();
           chuanSubPhase = 3;
         } else {
-          cmdMove(vxAlign, vyAlign, getSmoothYawCorrection(chuanStartYaw));
+          cmdMove(vxAlign, 0, getSmoothYawCorrection(chuanStartYaw));
         }
       }
       else if (chuanSubPhase == 3) {
+        if (sensor.dist[0] > 10) {
+          cmdMove(0, 28, getSmoothYawCorrection(chuanStartYaw));
+        } else {
+          cmdBrake();
+          chuanSubPhase = 4;
+        }
+      }
+      else if (chuanSubPhase == 4) {
+        if (sensor.dist[0] <= 20) {
+          cmdMove(0, -28, getSmoothYawCorrection(chuanStartYaw));
+        } else {
+          cmdBrake();
+          auton_resetDispenseState();
+          chuanSubPhase = 5;
+        }
+      }
+      else if (chuanSubPhase == 5) {
         cmdMove(0, 0, 0);
         if (auton_processDispenseBall(3)) {
           cmdBrake();
@@ -532,7 +556,7 @@ void runProgram_ChuongTrinhChuan() {
       break;
     }
 
-    // Step 12: Diagonal backward-right corner approach - Boosted final power (28 PWM min)
+    // Step 12: Diagonal backward-right corner approach
     case 12: {
       int spd = chuanSteps[11].speed;
 
@@ -558,7 +582,7 @@ void runProgram_ChuongTrinhChuan() {
       break;
     }
 
-    // Step 13: Receive ball area - Back wall distance < 10mm
+    // Step 13: Receive ball area - Center line -> Reverse to < 10mm -> Stop stationary -> Receive
     case 13: {
       int spd = chuanSteps[12].speed;
 
@@ -567,8 +591,7 @@ void runProgram_ChuongTrinhChuan() {
         chuanSubPhase = 1;
       }
       else if (chuanSubPhase == 1) {
-        int vyHold = getReceiveHoldSpeed(sensor.dist[1]);
-        cmdMove(-spd, vyHold, getSmoothYawCorrection(chuanStartYaw));
+        cmdMove(-spd, 0, getSmoothYawCorrection(chuanStartYaw));
 
         uint8_t blackMask = (~sensor.line[0]) & 0x1F;
         if ((millis() - chuanTimerMs >= 1000) && (blackMask != 0)) {
@@ -579,7 +602,6 @@ void runProgram_ChuongTrinhChuan() {
         uint8_t l5 = sensor.line[0];
         uint8_t blackMask = (~l5) & 0x1F;
         int vxAlign = 0;
-        int vyAlign = getReceiveHoldSpeed(sensor.dist[1]);
 
         if ((blackMask & 0x04) != 0) {
           vxAlign = 0;
@@ -591,16 +613,24 @@ void runProgram_ChuongTrinhChuan() {
           vxAlign = -28; 
         }
 
-        if (vxAlign == 0 && vyAlign == 0) {
+        if (vxAlign == 0) {
           cmdBrake();
-          auton_resetReceiveState();
-          chuanSubPhase = 3;
+          chuanSubPhase = 3; // Line centered, now reverse to < 10mm
         } else {
-          cmdMove(vxAlign, vyAlign, getSmoothYawCorrection(chuanStartYaw));
+          cmdMove(vxAlign, 0, getSmoothYawCorrection(chuanStartYaw));
         }
       }
       else if (chuanSubPhase == 3) {
-        cmdMove(0, 0, 0); // Lock brakes completely stationary
+        if (sensor.dist[1] > 10) {
+          cmdMove(0, -28, getSmoothYawCorrection(chuanStartYaw)); // Reverse to < 10mm
+        } else {
+          cmdBrake();
+          auton_resetReceiveState();
+          chuanSubPhase = 4;
+        }
+      }
+      else if (chuanSubPhase == 4) {
+        cmdMove(0, 0, 0); // Lock stationary
         if (auton_processReceiveBall()) {
           cmdBrake();
           chuanStep = 14;
@@ -610,26 +640,31 @@ void runProgram_ChuongTrinhChuan() {
       break;
     }
 
-    // Step 14: Drive straight forward - Boosted approach
+    // Step 14: Drive straight forward -> Touch < 10mm -> Back off > 20mm -> Proceed
     case 14: {
       int spd = chuanSteps[13].speed;
 
-      int vyHold = getDispenseHoldSpeed(sensor.dist[0], 30);
-      if (sensor.dist[0] > 100) {
-        vyHold = max(spd, 28);
+      if (chuanSubPhase == 0) {
+        if (sensor.dist[0] > 10) {
+          cmdMove(0, max(spd, 28), getSmoothYawCorrection(chuanStartYaw));
+        } else {
+          cmdBrake();
+          chuanSubPhase = 1;
+        }
       }
-
-      if (vyHold == 0) {
-        cmdBrake();
-        chuanStep = 15;
-        chuanSubPhase = 0;
-      } else {
-        cmdMove(0, vyHold, getSmoothYawCorrection(chuanStartYaw));
+      else if (chuanSubPhase == 1) {
+        if (sensor.dist[0] <= 20) {
+          cmdMove(0, -28, getSmoothYawCorrection(chuanStartYaw));
+        } else {
+          cmdBrake();
+          chuanStep = 15;
+          chuanSubPhase = 0;
+        }
       }
       break;
     }
 
-    // Step 15: Dispense ball - Target 30 +- 10mm
+    // Step 15: Dispense ball (Center line -> Touch <10mm -> Back off >20mm -> Dispense 1)
     case 15: {
       int spd = chuanSteps[14].speed;
 
@@ -650,7 +685,6 @@ void runProgram_ChuongTrinhChuan() {
         uint8_t l5 = sensor.line[0];
         uint8_t blackMask = (~l5) & 0x1F;
         int vxAlign = 0;
-        int vyAlign = getDispenseHoldSpeed(sensor.dist[0], 30);
 
         if ((blackMask & 0x04) != 0) {
           vxAlign = 0;
@@ -662,15 +696,31 @@ void runProgram_ChuongTrinhChuan() {
           vxAlign = -28; 
         }
 
-        if (vxAlign == 0 && vyAlign == 0) {
+        if (vxAlign == 0) {
           cmdBrake();
-          auton_resetDispenseState();
           chuanSubPhase = 3;
         } else {
-          cmdMove(vxAlign, vyAlign, getSmoothYawCorrection(chuanStartYaw));
+          cmdMove(vxAlign, 0, getSmoothYawCorrection(chuanStartYaw));
         }
       }
       else if (chuanSubPhase == 3) {
+        if (sensor.dist[0] > 10) {
+          cmdMove(0, 28, getSmoothYawCorrection(chuanStartYaw));
+        } else {
+          cmdBrake();
+          chuanSubPhase = 4;
+        }
+      }
+      else if (chuanSubPhase == 4) {
+        if (sensor.dist[0] <= 20) {
+          cmdMove(0, -28, getSmoothYawCorrection(chuanStartYaw));
+        } else {
+          cmdBrake();
+          auton_resetDispenseState();
+          chuanSubPhase = 5;
+        }
+      }
+      else if (chuanSubPhase == 5) {
         cmdMove(0, 0, 0);
         if (auton_processDispenseBall(1)) {
           cmdBrake();
@@ -681,7 +731,7 @@ void runProgram_ChuongTrinhChuan() {
       break;
     }
 
-    // Step 16: Dispense ball - Target 30 +- 10mm
+    // Step 16: Dispense ball (Center line -> Touch <10mm -> Back off >20mm -> Dispense 1)
     case 16: {
       int spd = chuanSteps[15].speed;
 
@@ -702,7 +752,6 @@ void runProgram_ChuongTrinhChuan() {
         uint8_t l5 = sensor.line[0];
         uint8_t blackMask = (~l5) & 0x1F;
         int vxAlign = 0;
-        int vyAlign = getDispenseHoldSpeed(sensor.dist[0], 30);
 
         if ((blackMask & 0x04) != 0) {
           vxAlign = 0;
@@ -714,15 +763,31 @@ void runProgram_ChuongTrinhChuan() {
           vxAlign = 28; 
         }
 
-        if (vxAlign == 0 && vyAlign == 0) {
+        if (vxAlign == 0) {
           cmdBrake();
-          auton_resetDispenseState();
           chuanSubPhase = 3;
         } else {
-          cmdMove(vxAlign, vyAlign, getSmoothYawCorrection(chuanStartYaw));
+          cmdMove(vxAlign, 0, getSmoothYawCorrection(chuanStartYaw));
         }
       }
       else if (chuanSubPhase == 3) {
+        if (sensor.dist[0] > 10) {
+          cmdMove(0, 28, getSmoothYawCorrection(chuanStartYaw));
+        } else {
+          cmdBrake();
+          chuanSubPhase = 4;
+        }
+      }
+      else if (chuanSubPhase == 4) {
+        if (sensor.dist[0] <= 20) {
+          cmdMove(0, -28, getSmoothYawCorrection(chuanStartYaw));
+        } else {
+          cmdBrake();
+          auton_resetDispenseState();
+          chuanSubPhase = 5;
+        }
+      }
+      else if (chuanSubPhase == 5) {
         cmdMove(0, 0, 0);
         if (auton_processDispenseBall(1)) {
           cmdBrake();
@@ -733,7 +798,7 @@ void runProgram_ChuongTrinhChuan() {
       break;
     }
 
-    // Step 17: Dispense ball - Target 30 +- 10mm
+    // Step 17: Dispense ball (Center line -> Touch <10mm -> Back off >20mm -> Dispense 1)
     case 17: {
       int spd = chuanSteps[16].speed;
 
@@ -754,7 +819,6 @@ void runProgram_ChuongTrinhChuan() {
         uint8_t l5 = sensor.line[0];
         uint8_t blackMask = (~l5) & 0x1F;
         int vxAlign = 0;
-        int vyAlign = getDispenseHoldSpeed(sensor.dist[0], 30);
 
         if ((blackMask & 0x04) != 0) {
           vxAlign = 0;
@@ -766,15 +830,31 @@ void runProgram_ChuongTrinhChuan() {
           vxAlign = 28; 
         }
 
-        if (vxAlign == 0 && vyAlign == 0) {
+        if (vxAlign == 0) {
           cmdBrake();
-          auton_resetDispenseState();
           chuanSubPhase = 3;
         } else {
-          cmdMove(vxAlign, vyAlign, getSmoothYawCorrection(chuanStartYaw));
+          cmdMove(vxAlign, 0, getSmoothYawCorrection(chuanStartYaw));
         }
       }
       else if (chuanSubPhase == 3) {
+        if (sensor.dist[0] > 10) {
+          cmdMove(0, 28, getSmoothYawCorrection(chuanStartYaw));
+        } else {
+          cmdBrake();
+          chuanSubPhase = 4;
+        }
+      }
+      else if (chuanSubPhase == 4) {
+        if (sensor.dist[0] <= 20) {
+          cmdMove(0, -28, getSmoothYawCorrection(chuanStartYaw));
+        } else {
+          cmdBrake();
+          auton_resetDispenseState();
+          chuanSubPhase = 5;
+        }
+      }
+      else if (chuanSubPhase == 5) {
         cmdMove(0, 0, 0);
         if (auton_processDispenseBall(1)) {
           cmdBrake();
@@ -969,7 +1049,6 @@ void runProgram_DanhNhanhThangNhanh() {
         uint8_t l5 = sensor.line[0];
         uint8_t blackMask = (~l5) & 0x1F;
         int vxAlign = 0;
-        int vyAlign = getDispenseHoldSpeed(sensor.dist[0], 30);
 
         if ((blackMask & 0x04) != 0) {
           vxAlign = 0;
@@ -981,15 +1060,31 @@ void runProgram_DanhNhanhThangNhanh() {
           vxAlign = 28;
         }
 
-        if (vxAlign == 0 && vyAlign == 0) {
+        if (vxAlign == 0) {
           cmdBrake();
-          auton_resetDispenseState();
           danhNhanhSubPhase = 3;
         } else {
-          cmdMove(vxAlign, vyAlign, getSmoothYawCorrection(danhNhanhStartYaw));
+          cmdMove(vxAlign, 0, getSmoothYawCorrection(danhNhanhStartYaw));
         }
       }
       else if (danhNhanhSubPhase == 3) {
+        if (sensor.dist[0] > 10) {
+          cmdMove(0, 28, getSmoothYawCorrection(danhNhanhStartYaw));
+        } else {
+          cmdBrake();
+          danhNhanhSubPhase = 4;
+        }
+      }
+      else if (danhNhanhSubPhase == 4) {
+        if (sensor.dist[0] <= 20) {
+          cmdMove(0, -28, getSmoothYawCorrection(danhNhanhStartYaw));
+        } else {
+          cmdBrake();
+          auton_resetDispenseState();
+          danhNhanhSubPhase = 5;
+        }
+      }
+      else if (danhNhanhSubPhase == 5) {
         cmdMove(0, 0, 0);
         if (auton_processDispenseBall(1)) {
           cmdBrake();
@@ -1020,7 +1115,6 @@ void runProgram_DanhNhanhThangNhanh() {
         uint8_t l5 = sensor.line[0];
         uint8_t blackMask = (~l5) & 0x1F;
         int vxAlign = 0;
-        int vyAlign = getDispenseHoldSpeed(sensor.dist[0], 30);
 
         if ((blackMask & 0x04) != 0) {
           vxAlign = 0;
@@ -1032,15 +1126,31 @@ void runProgram_DanhNhanhThangNhanh() {
           vxAlign = 28;
         }
 
-        if (vxAlign == 0 && vyAlign == 0) {
+        if (vxAlign == 0) {
           cmdBrake();
-          auton_resetDispenseState();
           danhNhanhSubPhase = 3;
         } else {
-          cmdMove(vxAlign, vyAlign, getSmoothYawCorrection(danhNhanhStartYaw));
+          cmdMove(vxAlign, 0, getSmoothYawCorrection(danhNhanhStartYaw));
         }
       }
       else if (danhNhanhSubPhase == 3) {
+        if (sensor.dist[0] > 10) {
+          cmdMove(0, 28, getSmoothYawCorrection(danhNhanhStartYaw));
+        } else {
+          cmdBrake();
+          danhNhanhSubPhase = 4;
+        }
+      }
+      else if (danhNhanhSubPhase == 4) {
+        if (sensor.dist[0] <= 20) {
+          cmdMove(0, -28, getSmoothYawCorrection(danhNhanhStartYaw));
+        } else {
+          cmdBrake();
+          auton_resetDispenseState();
+          danhNhanhSubPhase = 5;
+        }
+      }
+      else if (danhNhanhSubPhase == 5) {
         cmdMove(0, 0, 0);
         if (auton_processDispenseBall(1)) {
           cmdBrake();
@@ -1071,7 +1181,6 @@ void runProgram_DanhNhanhThangNhanh() {
         uint8_t l5 = sensor.line[0];
         uint8_t blackMask = (~l5) & 0x1F;
         int vxAlign = 0;
-        int vyAlign = getDispenseHoldSpeed(sensor.dist[0], 30);
 
         if ((blackMask & 0x04) != 0) {
           vxAlign = 0;
@@ -1083,15 +1192,31 @@ void runProgram_DanhNhanhThangNhanh() {
           vxAlign = 28;
         }
 
-        if (vxAlign == 0 && vyAlign == 0) {
+        if (vxAlign == 0) {
           cmdBrake();
-          auton_resetDispenseState();
           danhNhanhSubPhase = 3;
         } else {
-          cmdMove(vxAlign, vyAlign, getSmoothYawCorrection(danhNhanhStartYaw));
+          cmdMove(vxAlign, 0, getSmoothYawCorrection(danhNhanhStartYaw));
         }
       }
       else if (danhNhanhSubPhase == 3) {
+        if (sensor.dist[0] > 10) {
+          cmdMove(0, 28, getSmoothYawCorrection(danhNhanhStartYaw));
+        } else {
+          cmdBrake();
+          danhNhanhSubPhase = 4;
+        }
+      }
+      else if (danhNhanhSubPhase == 4) {
+        if (sensor.dist[0] <= 20) {
+          cmdMove(0, -28, getSmoothYawCorrection(danhNhanhStartYaw));
+        } else {
+          cmdBrake();
+          auton_resetDispenseState();
+          danhNhanhSubPhase = 5;
+        }
+      }
+      else if (danhNhanhSubPhase == 5) {
         cmdMove(0, 0, 0);
         if (auton_processDispenseBall(1)) {
           cmdBrake();
@@ -1167,7 +1292,7 @@ void runProgram_DanhNhanhThangNhanh() {
       break;
     }
 
-    // STEP 11: Receive ball area - Back wall distance < 10mm
+    // STEP 11: Receive ball area - Center line -> Reverse < 10mm -> Receive
     case 11: {
       int spd = danhNhanhSteps[10].speed;
 
@@ -1176,8 +1301,7 @@ void runProgram_DanhNhanhThangNhanh() {
         danhNhanhSubPhase = 1;
       }
       else if (danhNhanhSubPhase == 1) {
-        int vyHold = getReceiveHoldSpeed(sensor.dist[1]);
-        cmdMove(-spd, vyHold, getSmoothYawCorrection(danhNhanhStartYaw));
+        cmdMove(-spd, 0, getSmoothYawCorrection(danhNhanhStartYaw));
 
         uint8_t blackMask = (~sensor.line[0]) & 0x1F;
         if ((millis() - danhNhanhTimerMs >= 1000) && (blackMask != 0)) {
@@ -1188,7 +1312,6 @@ void runProgram_DanhNhanhThangNhanh() {
         uint8_t l5 = sensor.line[0];
         uint8_t blackMask = (~l5) & 0x1F;
         int vxAlign = 0;
-        int vyAlign = getReceiveHoldSpeed(sensor.dist[1]);
 
         if ((blackMask & 0x04) != 0) {
           vxAlign = 0;
@@ -1200,16 +1323,24 @@ void runProgram_DanhNhanhThangNhanh() {
           vxAlign = -28; 
         }
 
-        if (vxAlign == 0 && vyAlign == 0) {
+        if (vxAlign == 0) {
           cmdBrake();
-          auton_resetReceiveState();
           danhNhanhSubPhase = 3;
         } else {
-          cmdMove(vxAlign, vyAlign, getSmoothYawCorrection(danhNhanhStartYaw));
+          cmdMove(vxAlign, 0, getSmoothYawCorrection(danhNhanhStartYaw));
         }
       }
       else if (danhNhanhSubPhase == 3) {
-        cmdMove(0, 0, 0); // Lock brakes completely stationary
+        if (sensor.dist[1] > 10) {
+          cmdMove(0, -28, getSmoothYawCorrection(danhNhanhStartYaw));
+        } else {
+          cmdBrake();
+          auton_resetReceiveState();
+          danhNhanhSubPhase = 4;
+        }
+      }
+      else if (danhNhanhSubPhase == 4) {
+        cmdMove(0, 0, 0); // Lock stationary
         if (auton_processReceiveBall()) {
           cmdBrake();
           danhNhanhStep = 12;
@@ -1222,17 +1353,22 @@ void runProgram_DanhNhanhThangNhanh() {
     case 12: {
       int spd = danhNhanhSteps[11].speed;
 
-      int vyHold = getDispenseHoldSpeed(sensor.dist[0], 30);
-      if (sensor.dist[0] > 100) {
-        vyHold = max(spd, 28);
+      if (danhNhanhSubPhase == 0) {
+        if (sensor.dist[0] > 10) {
+          cmdMove(0, max(spd, 28), getSmoothYawCorrection(danhNhanhStartYaw));
+        } else {
+          cmdBrake();
+          danhNhanhSubPhase = 1;
+        }
       }
-
-      if (vyHold == 0) {
-        cmdBrake();
-        danhNhanhStep = 13;
-        danhNhanhSubPhase = 0;
-      } else {
-        cmdMove(0, vyHold, getSmoothYawCorrection(danhNhanhStartYaw));
+      else if (danhNhanhSubPhase == 1) {
+        if (sensor.dist[0] <= 20) {
+          cmdMove(0, -28, getSmoothYawCorrection(danhNhanhStartYaw));
+        } else {
+          cmdBrake();
+          danhNhanhStep = 13;
+          danhNhanhSubPhase = 0;
+        }
       }
       break;
     }
@@ -1257,7 +1393,6 @@ void runProgram_DanhNhanhThangNhanh() {
         uint8_t l5 = sensor.line[0];
         uint8_t blackMask = (~l5) & 0x1F;
         int vxAlign = 0;
-        int vyAlign = getDispenseHoldSpeed(sensor.dist[0], 30);
 
         if ((blackMask & 0x04) != 0) {
           vxAlign = 0;
@@ -1269,15 +1404,31 @@ void runProgram_DanhNhanhThangNhanh() {
           vxAlign = -28;
         }
 
-        if (vxAlign == 0 && vyAlign == 0) {
+        if (vxAlign == 0) {
           cmdBrake();
-          auton_resetDispenseState();
           danhNhanhSubPhase = 3;
         } else {
-          cmdMove(vxAlign, vyAlign, getSmoothYawCorrection(danhNhanhStartYaw));
+          cmdMove(vxAlign, 0, getSmoothYawCorrection(danhNhanhStartYaw));
         }
       }
       else if (danhNhanhSubPhase == 3) {
+        if (sensor.dist[0] > 10) {
+          cmdMove(0, 28, getSmoothYawCorrection(danhNhanhStartYaw));
+        } else {
+          cmdBrake();
+          danhNhanhSubPhase = 4;
+        }
+      }
+      else if (danhNhanhSubPhase == 4) {
+        if (sensor.dist[0] <= 20) {
+          cmdMove(0, -28, getSmoothYawCorrection(danhNhanhStartYaw));
+        } else {
+          cmdBrake();
+          auton_resetDispenseState();
+          danhNhanhSubPhase = 5;
+        }
+      }
+      else if (danhNhanhSubPhase == 5) {
         cmdMove(0, 0, 0);
         if (auton_processDispenseBall(1)) {
           cmdBrake();
@@ -1308,7 +1459,6 @@ void runProgram_DanhNhanhThangNhanh() {
         uint8_t l5 = sensor.line[0];
         uint8_t blackMask = (~l5) & 0x1F;
         int vxAlign = 0;
-        int vyAlign = getDispenseHoldSpeed(sensor.dist[0], 30);
 
         if ((blackMask & 0x04) != 0) {
           vxAlign = 0;
@@ -1320,15 +1470,31 @@ void runProgram_DanhNhanhThangNhanh() {
           vxAlign = 28;
         }
 
-        if (vxAlign == 0 && vyAlign == 0) {
+        if (vxAlign == 0) {
           cmdBrake();
-          auton_resetDispenseState();
           danhNhanhSubPhase = 3;
         } else {
-          cmdMove(vxAlign, vyAlign, getSmoothYawCorrection(danhNhanhStartYaw));
+          cmdMove(vxAlign, 0, getSmoothYawCorrection(danhNhanhStartYaw));
         }
       }
       else if (danhNhanhSubPhase == 3) {
+        if (sensor.dist[0] > 10) {
+          cmdMove(0, 28, getSmoothYawCorrection(danhNhanhStartYaw));
+        } else {
+          cmdBrake();
+          danhNhanhSubPhase = 4;
+        }
+      }
+      else if (danhNhanhSubPhase == 4) {
+        if (sensor.dist[0] <= 20) {
+          cmdMove(0, -28, getSmoothYawCorrection(danhNhanhStartYaw));
+        } else {
+          cmdBrake();
+          auton_resetDispenseState();
+          danhNhanhSubPhase = 5;
+        }
+      }
+      else if (danhNhanhSubPhase == 5) {
         cmdMove(0, 0, 0);
         if (auton_processDispenseBall(1)) {
           cmdBrake();
@@ -1359,7 +1525,6 @@ void runProgram_DanhNhanhThangNhanh() {
         uint8_t l5 = sensor.line[0];
         uint8_t blackMask = (~l5) & 0x1F;
         int vxAlign = 0;
-        int vyAlign = getDispenseHoldSpeed(sensor.dist[0], 30);
 
         if ((blackMask & 0x04) != 0) {
           vxAlign = 0;
@@ -1371,15 +1536,31 @@ void runProgram_DanhNhanhThangNhanh() {
           vxAlign = 28;
         }
 
-        if (vxAlign == 0 && vyAlign == 0) {
+        if (vxAlign == 0) {
           cmdBrake();
-          auton_resetDispenseState();
           danhNhanhSubPhase = 3;
         } else {
-          cmdMove(vxAlign, vyAlign, getSmoothYawCorrection(danhNhanhStartYaw));
+          cmdMove(vxAlign, 0, getSmoothYawCorrection(danhNhanhStartYaw));
         }
       }
       else if (danhNhanhSubPhase == 3) {
+        if (sensor.dist[0] > 10) {
+          cmdMove(0, 28, getSmoothYawCorrection(danhNhanhStartYaw));
+        } else {
+          cmdBrake();
+          danhNhanhSubPhase = 4;
+        }
+      }
+      else if (danhNhanhSubPhase == 4) {
+        if (sensor.dist[0] <= 20) {
+          cmdMove(0, -28, getSmoothYawCorrection(danhNhanhStartYaw));
+        } else {
+          cmdBrake();
+          auton_resetDispenseState();
+          danhNhanhSubPhase = 5;
+        }
+      }
+      else if (danhNhanhSubPhase == 5) {
         cmdMove(0, 0, 0);
         if (auton_processDispenseBall(1)) {
           cmdBrake();
@@ -1547,7 +1728,7 @@ void runProgram_KhoiDongLai() {
       break;
     }
 
-    // Step 5: Receive ball area - Back wall distance < 10mm
+    // Step 5: Receive ball area - Center line -> Reverse < 10mm -> Receive
     case 5: {
       int spd = khoiDongSteps[4].speed;
 
@@ -1556,8 +1737,7 @@ void runProgram_KhoiDongLai() {
         khoiDongSubPhase = 1;
       }
       else if (khoiDongSubPhase == 1) {
-        int vyHold = getReceiveHoldSpeed(sensor.dist[1]);
-        cmdMove(-spd, vyHold, getSmoothYawCorrection(khoiDongStartYaw));
+        cmdMove(-spd, 0, getSmoothYawCorrection(khoiDongStartYaw));
 
         uint8_t blackMask = (~sensor.line[0]) & 0x1F;
         if ((millis() - khoiDongTimerMs >= 1000) && (blackMask != 0)) {
@@ -1568,7 +1748,6 @@ void runProgram_KhoiDongLai() {
         uint8_t l5 = sensor.line[0];
         uint8_t blackMask = (~l5) & 0x1F;
         int vxAlign = 0;
-        int vyAlign = getReceiveHoldSpeed(sensor.dist[1]);
 
         if ((blackMask & 0x04) != 0) {
           vxAlign = 0;
@@ -1580,16 +1759,24 @@ void runProgram_KhoiDongLai() {
           vxAlign = -28; 
         }
 
-        if (vxAlign == 0 && vyAlign == 0) {
+        if (vxAlign == 0) {
           cmdBrake();
-          auton_resetReceiveState();
           khoiDongSubPhase = 3;
         } else {
-          cmdMove(vxAlign, vyAlign, getSmoothYawCorrection(khoiDongStartYaw));
+          cmdMove(vxAlign, 0, getSmoothYawCorrection(khoiDongStartYaw));
         }
       }
       else if (khoiDongSubPhase == 3) {
-        cmdMove(0, 0, 0); // Lock brakes completely stationary
+        if (sensor.dist[1] > 10) {
+          cmdMove(0, -28, getSmoothYawCorrection(khoiDongStartYaw));
+        } else {
+          cmdBrake();
+          auton_resetReceiveState();
+          khoiDongSubPhase = 4;
+        }
+      }
+      else if (khoiDongSubPhase == 4) {
+        cmdMove(0, 0, 0); // Lock stationary
         if (auton_processReceiveBall()) {
           cmdBrake();
           khoiDongStep = 6;
@@ -1602,17 +1789,22 @@ void runProgram_KhoiDongLai() {
     case 6: {
       int spd = khoiDongSteps[5].speed;
 
-      int vyHold = getDispenseHoldSpeed(sensor.dist[0], 30);
-      if (sensor.dist[0] > 100) {
-        vyHold = max(spd, 28);
+      if (khoiDongSubPhase == 0) {
+        if (sensor.dist[0] > 10) {
+          cmdMove(0, max(spd, 28), getSmoothYawCorrection(khoiDongStartYaw));
+        } else {
+          cmdBrake();
+          khoiDongSubPhase = 1;
+        }
       }
-
-      if (vyHold == 0) {
-        cmdBrake();
-        khoiDongStep = 7;
-        khoiDongSubPhase = 0;
-      } else {
-        cmdMove(0, vyHold, getSmoothYawCorrection(khoiDongStartYaw));
+      else if (khoiDongSubPhase == 1) {
+        if (sensor.dist[0] <= 20) {
+          cmdMove(0, -28, getSmoothYawCorrection(khoiDongStartYaw));
+        } else {
+          cmdBrake();
+          khoiDongStep = 7;
+          khoiDongSubPhase = 0;
+        }
       }
       break;
     }
@@ -1637,7 +1829,6 @@ void runProgram_KhoiDongLai() {
         uint8_t l5 = sensor.line[0];
         uint8_t blackMask = (~l5) & 0x1F;
         int vxAlign = 0;
-        int vyAlign = getDispenseHoldSpeed(sensor.dist[0], 30);
 
         if ((blackMask & 0x04) != 0) {
           vxAlign = 0;
@@ -1649,15 +1840,31 @@ void runProgram_KhoiDongLai() {
           vxAlign = -28;
         }
 
-        if (vxAlign == 0 && vyAlign == 0) {
+        if (vxAlign == 0) {
           cmdBrake();
-          auton_resetDispenseState();
           khoiDongSubPhase = 3;
         } else {
-          cmdMove(vxAlign, vyAlign, getSmoothYawCorrection(khoiDongStartYaw));
+          cmdMove(vxAlign, 0, getSmoothYawCorrection(khoiDongStartYaw));
         }
       }
       else if (khoiDongSubPhase == 3) {
+        if (sensor.dist[0] > 10) {
+          cmdMove(0, 28, getSmoothYawCorrection(khoiDongStartYaw));
+        } else {
+          cmdBrake();
+          khoiDongSubPhase = 4;
+        }
+      }
+      else if (khoiDongSubPhase == 4) {
+        if (sensor.dist[0] <= 20) {
+          cmdMove(0, -28, getSmoothYawCorrection(khoiDongStartYaw));
+        } else {
+          cmdBrake();
+          auton_resetDispenseState();
+          khoiDongSubPhase = 5;
+        }
+      }
+      else if (khoiDongSubPhase == 5) {
         cmdMove(0, 0, 0);
         if (auton_processDispenseBall(1)) {
           cmdBrake();
@@ -1688,7 +1895,6 @@ void runProgram_KhoiDongLai() {
         uint8_t l5 = sensor.line[0];
         uint8_t blackMask = (~l5) & 0x1F;
         int vxAlign = 0;
-        int vyAlign = getDispenseHoldSpeed(sensor.dist[0], 30);
 
         if ((blackMask & 0x04) != 0) {
           vxAlign = 0;
@@ -1700,15 +1906,31 @@ void runProgram_KhoiDongLai() {
           vxAlign = 28;
         }
 
-        if (vxAlign == 0 && vyAlign == 0) {
+        if (vxAlign == 0) {
           cmdBrake();
-          auton_resetDispenseState();
           khoiDongSubPhase = 3;
         } else {
-          cmdMove(vxAlign, vyAlign, getSmoothYawCorrection(khoiDongStartYaw));
+          cmdMove(vxAlign, 0, getSmoothYawCorrection(khoiDongStartYaw));
         }
       }
       else if (khoiDongSubPhase == 3) {
+        if (sensor.dist[0] > 10) {
+          cmdMove(0, 28, getSmoothYawCorrection(khoiDongStartYaw));
+        } else {
+          cmdBrake();
+          khoiDongSubPhase = 4;
+        }
+      }
+      else if (khoiDongSubPhase == 4) {
+        if (sensor.dist[0] <= 20) {
+          cmdMove(0, -28, getSmoothYawCorrection(khoiDongStartYaw));
+        } else {
+          cmdBrake();
+          auton_resetDispenseState();
+          khoiDongSubPhase = 5;
+        }
+      }
+      else if (khoiDongSubPhase == 5) {
         cmdMove(0, 0, 0);
         if (auton_processDispenseBall(1)) {
           cmdBrake();
@@ -1739,7 +1961,6 @@ void runProgram_KhoiDongLai() {
         uint8_t l5 = sensor.line[0];
         uint8_t blackMask = (~l5) & 0x1F;
         int vxAlign = 0;
-        int vyAlign = getDispenseHoldSpeed(sensor.dist[0], 30);
 
         if ((blackMask & 0x04) != 0) {
           vxAlign = 0;
@@ -1751,15 +1972,31 @@ void runProgram_KhoiDongLai() {
           vxAlign = 28;
         }
 
-        if (vxAlign == 0 && vyAlign == 0) {
+        if (vxAlign == 0) {
           cmdBrake();
-          auton_resetDispenseState();
           khoiDongSubPhase = 3;
         } else {
-          cmdMove(vxAlign, vyAlign, getSmoothYawCorrection(khoiDongStartYaw));
+          cmdMove(vxAlign, 0, getSmoothYawCorrection(khoiDongStartYaw));
         }
       }
       else if (khoiDongSubPhase == 3) {
+        if (sensor.dist[0] > 10) {
+          cmdMove(0, 28, getSmoothYawCorrection(khoiDongStartYaw));
+        } else {
+          cmdBrake();
+          khoiDongSubPhase = 4;
+        }
+      }
+      else if (khoiDongSubPhase == 4) {
+        if (sensor.dist[0] <= 20) {
+          cmdMove(0, -28, getSmoothYawCorrection(khoiDongStartYaw));
+        } else {
+          cmdBrake();
+          auton_resetDispenseState();
+          khoiDongSubPhase = 5;
+        }
+      }
+      else if (khoiDongSubPhase == 5) {
         cmdMove(0, 0, 0);
         if (auton_processDispenseBall(1)) {
           cmdBrake();

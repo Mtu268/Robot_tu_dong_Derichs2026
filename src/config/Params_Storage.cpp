@@ -12,20 +12,20 @@ static void initDefaultSteps() {
     {200, 2.8f}, // Step 1
     {180, 1.7f}, // Step 2
     {200, 4.0f}, // Step 3
-    {50,  5.0f}, // Step 4
-    {80,  4.0f}, // Step 5
-    {80,  4.0f}, // Step 6
+    {70,  5.0f}, // Step 4
+    {100,  4.0f}, // Step 5
+    {100,  4.0f}, // Step 6
     {100, 4.0f}, // Step 7
     {100, 3.0f}, // Step 8
-    {80,  4.0f}, // Step 9
+    {100,  4.0f}, // Step 9
     {80,  1.0f}, // Step 10
     {200, 5.5f}, // Step 11
-    {50,  5.0f}, // Step 12
-    {80,  5.0f}, // Step 13
+    {70,  5.0f}, // Step 12
+    {100,  5.0f}, // Step 13
     {100, 3.0f}, // Step 14
-    {80,  4.0f}, // Step 15
-    {80,  4.0f}, // Step 16
-    {80,  4.0f}, // Step 17
+    {100,  4.0f}, // Step 15
+    {100,  4.0f}, // Step 16
+    {100,  4.0f}, // Step 17
     {60,  2.0f}  // Step 18
   };
   memcpy(chuanSteps, defaultChuan, sizeof(defaultChuan));
@@ -35,18 +35,18 @@ static void initDefaultSteps() {
     {200, 2.8f}, // Step 1
     {180, 1.7f}, // Step 2
     {200, 4.0f}, // Step 3
-    {50,  5.0f}, // Step 4
-    {80,  4.0f}, // Step 5
-    {80,  4.0f}, // Step 6
-    {80,  4.0f}, // Step 7
+    {70,  5.0f}, // Step 4
+    {100,  4.0f}, // Step 5
+    {100,  4.0f}, // Step 6
+    {100,  4.0f}, // Step 7
     {80,  1.0f}, // Step 8
     {200, 5.5f}, // Step 9
-    {50,  5.0f}, // Step 10
-    {80,  5.0f}, // Step 11
+    {70,  5.0f}, // Step 10
+    {100,  5.0f}, // Step 11
     {100, 3.0f}, // Step 12
-    {80,  4.0f}, // Step 13
-    {80,  4.0f}, // Step 14
-    {80,  4.0f}, // Step 15
+    {100,  4.0f}, // Step 13
+    {100,  4.0f}, // Step 14
+    {100,  4.0f}, // Step 15
     {60,  2.0f}  // Step 16
   };
   memcpy(danhNhanhSteps, defaultDanhNhanh, sizeof(defaultDanhNhanh));
@@ -56,12 +56,12 @@ static void initDefaultSteps() {
     {200, 2.8f}, // Step 1
     {180, 1.7f}, // Step 2
     {200, 4.0f}, // Step 3
-    {50,  5.0f}, // Step 4
-    {80,  5.0f}, // Step 5
+    {70,  5.0f}, // Step 4
+    {100,  5.0f}, // Step 5
     {100, 3.0f}, // Step 6
-    {80,  4.0f}, // Step 7
-    {80,  4.0f}, // Step 8
-    {80,  4.0f}, // Step 9
+    {100,  4.0f}, // Step 7
+    {100,  4.0f}, // Step 8
+    {100,  4.0f}, // Step 9
     {60,  2.0f}  // Step 10
   };
   memcpy(khoiDongSteps, defaultKhoiDong, sizeof(defaultKhoiDong));
