@@ -1,118 +1,189 @@
 #include <Preferences.h>
+#include <nvs_flash.h>
 #include "config/global_sync.h"
 
-Preferences prefs;
+// ------------------------------------------------------------
+// KHỞI TẠO BẢNG GIÁ TRỊ MẶC ĐỊNH CHO TẤT CẢ CÁC CHƯƠNG TRÌNH
+// (Khớp 100% với các hình ảnh bảng thông số trong Google Sheets)
+// ------------------------------------------------------------
+static void initDefaultSteps() {
+  // 1. Program 1: Chuong Trinh Chuan (18 Steps)
+  const TestStepConfig defaultChuan[18] = {
+    {200, 2.8f}, // Step 1
+    {180, 1.7f}, // Step 2
+    {200, 4.0f}, // Step 3
+    {50,  5.0f}, // Step 4
+    {80,  4.0f}, // Step 5
+    {80,  4.0f}, // Step 6
+    {100, 4.0f}, // Step 7
+    {100, 3.0f}, // Step 8
+    {80,  4.0f}, // Step 9
+    {80,  1.0f}, // Step 10
+    {200, 5.5f}, // Step 11
+    {50,  5.0f}, // Step 12
+    {80,  5.0f}, // Step 13
+    {100, 3.0f}, // Step 14
+    {80,  4.0f}, // Step 15
+    {80,  4.0f}, // Step 16
+    {80,  4.0f}, // Step 17
+    {60,  2.0f}  // Step 18
+  };
+  memcpy(chuanSteps, defaultChuan, sizeof(defaultChuan));
 
-void saveParams() {
-  prefs.begin("robot_params", false);
+  // 2. Program 2: Danh Nhanh Thang Nhanh (16 Steps) - Matches Image 1
+  const TestStepConfig defaultDanhNhanh[16] = {
+    {200, 2.8f}, // Step 1
+    {180, 1.7f}, // Step 2
+    {200, 4.0f}, // Step 3
+    {50,  5.0f}, // Step 4
+    {80,  4.0f}, // Step 5
+    {80,  4.0f}, // Step 6
+    {80,  4.0f}, // Step 7
+    {80,  1.0f}, // Step 8
+    {200, 5.5f}, // Step 9
+    {50,  5.0f}, // Step 10
+    {80,  5.0f}, // Step 11
+    {100, 3.0f}, // Step 12
+    {80,  4.0f}, // Step 13
+    {80,  4.0f}, // Step 14
+    {80,  4.0f}, // Step 15
+    {60,  2.0f}  // Step 16
+  };
+  memcpy(danhNhanhSteps, defaultDanhNhanh, sizeof(defaultDanhNhanh));
 
-  prefs.putFloat("kp", params.kp);
-  prefs.putFloat("ki", params.ki);
-  prefs.putFloat("kd", params.kd);
-  prefs.putFloat("lineKp", params.lineKp);
-  prefs.putFloat("lineKd", params.lineKd);
-
-  prefs.putInt("baseSpeed", params.baseSpeed);
-  prefs.putInt("maxSpeed", params.maxSpeed);
-  prefs.putUShort("obsThresh", params.obstacleThresh);
-  prefs.putUShort("stopPole", params.stopPoleDist);
-  prefs.putUShort("stopRecv", params.stopReceiveDist);
-  prefs.putUShort("bucKeep", params.bucKeepDist);
-  prefs.putUShort("recvTime", params.receiveTimeSec);
-  prefs.putInt("ruloSpeed", params.ruloSpeed);
-  prefs.putUShort("straightTime", params.straightTimeSec);
-  prefs.putUShort("targetBall", params.targetBallCount);
-  prefs.putUShort("tofOffset", params.tofOffset);
-
-  prefs.putInt("btnC1", btnC1_target);
-  prefs.putInt("btnC2", btnC2_target);
-  prefs.putInt("btnC3", btnC3_target);
-  prefs.putInt("btnC4", btnC4_target);
-
-  // Save 18 steps for Chuong Trinh Chuan
-  for (int i = 0; i < 18; i++) {
-    char keySpd[16], keyTim[16];
-    snprintf(keySpd, sizeof(keySpd), "ch_s_%d", i);
-    snprintf(keyTim, sizeof(keyTim), "ch_t_%d", i);
-    prefs.putInt(keySpd, chuanSteps[i].speed);
-    prefs.putFloat(keyTim, chuanSteps[i].timeSec);
-  }
-
-  // Save 19 steps for Test 2
-  for (int i = 0; i < 19; i++) {
-    char keySpd[16], keyTim[16];
-    snprintf(keySpd, sizeof(keySpd), "t2_s_%d", i);
-    snprintf(keyTim, sizeof(keyTim), "t2_t_%d", i);
-    prefs.putInt(keySpd, test2Steps[i].speed);
-    prefs.putFloat(keyTim, test2Steps[i].timeSec);
-  }
-
-  // Save 10 steps for Test 3
-  for (int i = 0; i < 10; i++) {
-    char keySpd[16], keyTim[16];
-    snprintf(keySpd, sizeof(keySpd), "t3_s_%d", i);
-    snprintf(keyTim, sizeof(keyTim), "t3_t_%d", i);
-    prefs.putInt(keySpd, test3Steps[i].speed);
-    prefs.putFloat(keyTim, test3Steps[i].timeSec);
-  }
-
-  prefs.end();
-  Serial.println("[NVS_STORAGE] All Parameters saved to Flash.");
+  // 3. Program 3: Khoi Dong Lai (10 Steps) - Matches Image 2
+  const TestStepConfig defaultKhoiDong[10] = {
+    {200, 2.8f}, // Step 1
+    {180, 1.7f}, // Step 2
+    {200, 4.0f}, // Step 3
+    {50,  5.0f}, // Step 4
+    {80,  5.0f}, // Step 5
+    {100, 3.0f}, // Step 6
+    {80,  4.0f}, // Step 7
+    {80,  4.0f}, // Step 8
+    {80,  4.0f}, // Step 9
+    {60,  2.0f}  // Step 10
+  };
+  memcpy(khoiDongSteps, defaultKhoiDong, sizeof(defaultKhoiDong));
 }
 
+// ------------------------------------------------------------
+// GHI LƯU TẤT CẢ THAM SỐ VÀ GÁN NÚT BẤM VÀO FLASH NVS
+// ------------------------------------------------------------
+void saveParams() {
+  Preferences prefs;
+  
+  // Open NVS namespace "robot_cfg" in Read-Write mode (false)
+  if (prefs.begin("robot_cfg", false)) {
+    // 1. Save main system parameters struct
+    prefs.putBytes("params", &params, sizeof(RobotParams));
+
+    // 2. Save Chuong Trinh Chuan (18 steps)
+    prefs.putBytes("chuan", chuanSteps, sizeof(chuanSteps));
+
+    // 3. Save Danh Nhanh Thang Nhanh (16 steps)
+    prefs.putBytes("dn", danhNhanhSteps, sizeof(danhNhanhSteps));
+
+    // 4. Save Khoi Dong Lai (10 steps)
+    prefs.putBytes("kd", khoiDongSteps, sizeof(khoiDongSteps));
+
+    // 5. Save Button assignments (C1, C2, C3, C4)
+    int btns[4] = {btnC1_target, btnC2_target, btnC3_target, btnC4_target};
+    prefs.putBytes("btns", btns, sizeof(btns));
+
+    prefs.end();
+    Serial.println(F("[NVS_STORAGE] All Params, Steps & Button Assignments saved to Flash successfully!"));
+  } else {
+    Serial.println(F("[NVS_STORAGE] ERROR: Failed to open NVS Flash for writing!"));
+  }
+}
+
+// ------------------------------------------------------------
+// ĐỌC VÀ KHÔI PHỤC TẤT CẢ THAM SỐ VÀ GÁN NÚT TỪ FLASH NVS
+// ------------------------------------------------------------
 void loadParams() {
-  prefs.begin("robot_params", true);
+  // Always initialize default baseline in RAM first
+  initDefaultSteps();
+  btnC1_target = 0;
+  btnC2_target = 1;
+  btnC3_target = 2;
+  btnC4_target = 3;
 
-  params.kp = prefs.getFloat("kp", 1.00f);
-  params.ki = prefs.getFloat("ki", 0.08f);
-  params.kd = prefs.getFloat("kd", 0.00f);
-  params.lineKp = prefs.getFloat("lineKp", 0.80f);
-  params.lineKd = prefs.getFloat("lineKd", 0.20f);
-
-  params.baseSpeed      = prefs.getInt("baseSpeed", 20);
-  params.maxSpeed       = prefs.getInt("maxSpeed", 40);
-  params.obstacleThresh = prefs.getUShort("obsThresh", 200);
-  params.stopPoleDist   = prefs.getUShort("stopPole", 80);
-  params.stopReceiveDist= prefs.getUShort("stopRecv", 150);
-  params.bucKeepDist    = prefs.getUShort("bucKeep", 150);
-  params.receiveTimeSec = prefs.getUShort("recvTime", 10);
-  params.ruloSpeed      = prefs.getInt("ruloSpeed", 30);
-  params.straightTimeSec= prefs.getUShort("straightTime", 5);
-  params.targetBallCount= prefs.getUShort("targetBall", 3);
-  params.tofOffset      = prefs.getUShort("tofOffset", 0);
-
-  btnC1_target = prefs.getInt("btnC1", 0);
-  btnC2_target = prefs.getInt("btnC2", 8);
-  btnC3_target = prefs.getInt("btnC3", 9);
-  btnC4_target = prefs.getInt("btnC4", 10);
-
-  // Load 18 steps for Chuong Trinh Chuan
-  for (int i = 0; i < 18; i++) {
-    char keySpd[16], keyTim[16];
-    snprintf(keySpd, sizeof(keySpd), "ch_s_%d", i);
-    snprintf(keyTim, sizeof(keyTim), "ch_t_%d", i);
-    chuanSteps[i].speed   = prefs.getInt(keySpd, 25);
-    chuanSteps[i].timeSec = prefs.getFloat(keyTim, 2.0f);
+  // Safe NVS Flash Initialization once on system boot
+  esp_err_t err = nvs_flash_init();
+  if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+    nvs_flash_erase();
+    nvs_flash_init();
   }
 
-  // Load 19 steps for Test 2
-  for (int i = 0; i < 19; i++) {
-    char keySpd[16], keyTim[16];
-    snprintf(keySpd, sizeof(keySpd), "t2_s_%d", i);
-    snprintf(keyTim, sizeof(keyTim), "t2_t_%d", i);
-    test2Steps[i].speed   = prefs.getInt(keySpd, 25);
-    test2Steps[i].timeSec = prefs.getFloat(keyTim, 2.0f);
-  }
+  bool needSave = false;
+  Preferences prefs;
+  
+  // Open NVS namespace "robot_cfg" in RW mode (false)
+  if (prefs.begin("robot_cfg", false)) {
+    // 1. Load main system parameters struct
+    size_t lenParams = prefs.getBytesLength("params");
+    if (lenParams == sizeof(RobotParams)) {
+      prefs.getBytes("params", &params, sizeof(RobotParams));
+      Serial.println(F("[NVS_STORAGE] Robot params loaded successfully."));
+    } else {
+      Serial.println(F("[NVS_STORAGE] Params missing or size mismatch -> Saving current params..."));
+      needSave = true;
+    }
 
-  // Load 10 steps for Test 3
-  for (int i = 0; i < 10; i++) {
-    char keySpd[16], keyTim[16];
-    snprintf(keySpd, sizeof(keySpd), "t3_s_%d", i);
-    snprintf(keyTim, sizeof(keyTim), "t3_t_%d", i);
-    test3Steps[i].speed   = prefs.getInt(keySpd, 25);
-    test3Steps[i].timeSec = prefs.getFloat(keyTim, 2.0f);
-  }
+    // 2. Load Chuong Trinh Chuan (18 steps)
+    size_t lenChuan = prefs.getBytesLength("chuan");
+    if (lenChuan == sizeof(chuanSteps)) {
+      prefs.getBytes("chuan", chuanSteps, sizeof(chuanSteps));
+      Serial.println(F("[NVS_STORAGE] Chuan steps loaded successfully."));
+    } else {
+      Serial.println(F("[NVS_STORAGE] Chuan steps missing -> Saving default Chuan steps..."));
+      needSave = true;
+    }
 
-  prefs.end();
-  Serial.println("[NVS_STORAGE] All Parameters loaded from Flash.");
+    // 3. Load Danh Nhanh Thang Nhanh (16 steps)
+    size_t lenDn = prefs.getBytesLength("dn");
+    if (lenDn == sizeof(danhNhanhSteps)) {
+      prefs.getBytes("dn", danhNhanhSteps, sizeof(danhNhanhSteps));
+      Serial.println(F("[NVS_STORAGE] Danh Nhanh steps loaded successfully."));
+    } else {
+      Serial.println(F("[NVS_STORAGE] Danh Nhanh steps missing -> Saving default Danh Nhanh steps..."));
+      needSave = true;
+    }
+
+    // 4. Load Khoi Dong Lai (10 steps)
+    size_t lenKd = prefs.getBytesLength("kd");
+    if (lenKd == sizeof(khoiDongSteps)) {
+      prefs.getBytes("kd", khoiDongSteps, sizeof(khoiDongSteps));
+      Serial.println(F("[NVS_STORAGE] Khoi Dong steps loaded successfully."));
+    } else {
+      Serial.println(F("[NVS_STORAGE] Khoi Dong steps missing -> Saving default Khoi Dong steps..."));
+      needSave = true;
+    }
+
+    // 5. Load Button assignments
+    int btns[4];
+    size_t lenBtns = prefs.getBytesLength("btns");
+    if (lenBtns == sizeof(btns)) {
+      prefs.getBytes("btns", btns, sizeof(btns));
+      btnC1_target = btns[0];
+      btnC2_target = btns[1];
+      btnC3_target = btns[2];
+      btnC4_target = btns[3];
+      Serial.println(F("[NVS_STORAGE] Button assignments loaded successfully."));
+    } else {
+      Serial.println(F("[NVS_STORAGE] Button assignments missing -> Saving defaults..."));
+      needSave = true;
+    }
+
+    prefs.end();
+
+    // If any structural unit was missing, perform an atomic save for missing parts
+    if (needSave) {
+      saveParams();
+    }
+  } else {
+    Serial.println(F("[NVS_STORAGE] NVS Open Error -> Initializing defaults and saving..."));
+    saveParams();
+  }
 }

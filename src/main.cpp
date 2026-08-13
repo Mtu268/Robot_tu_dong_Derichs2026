@@ -70,9 +70,9 @@ volatile bool menuLongPressFlag  = false;
 bool btnShortPress = false;
 bool btnLongPress  = false;
 
-TestStepConfig test2Steps[19];
-TestStepConfig test3Steps[10];
 TestStepConfig chuanSteps[18];
+TestStepConfig danhNhanhSteps[16];
+TestStepConfig khoiDongSteps[10];
 
 void IRAM_ATTR isrRotaryEncoder() {
   static unsigned long lastEncMs = 0;

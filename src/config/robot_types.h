@@ -19,10 +19,10 @@ enum MenuState {
   MENU_TEST_IO,
   MENU_CHUAN_STEPS,
   MENU_CHUAN_EDIT_STEP,
-  MENU_TEST2_STEPS,    
-  MENU_TEST2_EDIT_STEP,
-  MENU_TEST3_STEPS,
-  MENU_TEST3_EDIT_STEP
+  MENU_DANHNHANH_STEPS,
+  MENU_DANHNHANH_EDIT_STEP,
+  MENU_KHOIDONG_STEPS,
+  MENU_KHOIDONG_EDIT_STEP
 };
 
 enum RobotMode {
@@ -67,12 +67,6 @@ struct RobotParams {
   float    kd = 0.00f;               
   float    lineKp = 0.80f;           
   float    lineKd = 0.20f;           
-  int      baseSpeed = 15;           
-  int      maxSpeed = 25;            
-  uint16_t obstacleThresh = 200;     
-  uint16_t stopPoleDist = 80;        
-  uint16_t stopReceiveDist = 150;    
-  uint16_t bucKeepDist = 150;        
   uint16_t receiveTimeSec = 10;      
   int      ruloSpeed = 30;           
   uint16_t straightTimeSec = 5;      

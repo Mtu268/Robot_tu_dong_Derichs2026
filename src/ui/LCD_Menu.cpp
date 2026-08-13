@@ -20,22 +20,16 @@ const ParamDef paramDefs[] = {
   {"KD Motor",        0}, 
   {"KP Line",         0}, 
   {"KD Line",         0}, 
-  {"Base Speed",      1}, 
-  {"Max Speed",       1}, 
-  {"Obs Thresh mm",   1}, 
-  {"Stop Pole mm",    1}, 
-  {"Stop Recv mm",    1}, 
-  {"Keep Buc mm",     1}, 
   {"Recv Time sec",   1}, 
   {"Rulo Speed",      1}, 
   {"Straight Time s", 1}, 
   {"Target Ball Count",1},
   {"ToF Offset mm",   1},
   {"Buoc Chuan (18)", 1},
-  {"Buoc Test 2 (19)",1}, 
-  {"Buoc Test 3 (10)",1}
+  {"Buoc D.Nhanh (16)",1},
+  {"Buoc K.Dong (10)", 1}
 };
-const int PARAM_MENU_COUNT = 19;
+const int PARAM_MENU_COUNT = 13;
 
 static int menuIndex      = 0;
 static int subIndex       = 0;
@@ -71,34 +65,22 @@ static float* getParamFloatPtr(int idx) {
 
 static int getParamInt(int idx) {
   switch(idx){
-    case 5: return params.baseSpeed;
-    case 6: return params.maxSpeed;
-    case 7: return (int)params.obstacleThresh;
-    case 8: return (int)params.stopPoleDist;
-    case 9: return (int)params.stopReceiveDist;
-    case 10: return (int)params.bucKeepDist;
-    case 11: return (int)params.receiveTimeSec;
-    case 12: return params.ruloSpeed;
-    case 13: return (int)params.straightTimeSec;
-    case 14: return (int)params.targetBallCount;
-    case 15: return (int)params.tofOffset;
+    case 5: return (int)params.receiveTimeSec;
+    case 6: return params.ruloSpeed;
+    case 7: return (int)params.straightTimeSec;
+    case 8: return (int)params.targetBallCount;
+    case 9: return (int)params.tofOffset;
     default: return 0;
   }
 }
 
 static void setParamInt(int idx, int v) {
   switch(idx){
-    case 5: params.baseSpeed      = constrain(v, 0, 255); break;
-    case 6: params.maxSpeed       = constrain(v, 0, 255); break;
-    case 7: params.obstacleThresh = (uint16_t)constrain(v, 50, 5000); break;
-    case 8: params.stopPoleDist   = (uint16_t)constrain(v, 20, 1000); break;
-    case 9: params.stopReceiveDist= (uint16_t)constrain(v, 20, 1000); break;
-    case 10: params.bucKeepDist   = (uint16_t)constrain(v, 20, 1000); break;
-    case 11: params.receiveTimeSec= (uint16_t)constrain(v, 1, 60); break;
-    case 12: params.ruloSpeed     = constrain(v, -255, 255); break;
-    case 13: params.straightTimeSec= (uint16_t)constrain(v, 1, 60); break;
-    case 14: params.targetBallCount= (uint16_t)constrain(v, 1, 50); break;
-    case 15: params.tofOffset     = (uint16_t)constrain(v, 0, 500); break;
+    case 5: params.receiveTimeSec = (uint16_t)constrain(v, 1, 60); break;
+    case 6: params.ruloSpeed      = constrain(v, -255, 255); break;
+    case 7: params.straightTimeSec = (uint16_t)constrain(v, 1, 60); break;
+    case 8: params.targetBallCount= (uint16_t)constrain(v, 1, 50); break;
+    case 9: params.tofOffset      = (uint16_t)constrain(v, 0, 500); break;
   }
 }
 
@@ -187,15 +169,15 @@ void handleMenuInput(int delta) {
       if(up) subIndex = (subIndex - 1 + PARAM_MENU_COUNT) % PARAM_MENU_COUNT;
       if(dn) subIndex = (subIndex + 1) % PARAM_MENU_COUNT;
       if(sel){ 
-        if (subIndex == 16) {
+        if (subIndex == 10) {
           selectedStepIdx = 0;
           menuState = MENU_CHUAN_STEPS;
-        } else if (subIndex == 17) {
+        } else if (subIndex == 11) {
           selectedStepIdx = 0;
-          menuState = MENU_TEST2_STEPS;
-        } else if (subIndex == 18) {
+          menuState = MENU_DANHNHANH_STEPS;
+        } else if (subIndex == 12) {
           selectedStepIdx = 0;
-          menuState = MENU_TEST3_STEPS;
+          menuState = MENU_KHOIDONG_STEPS;
         } else {
           editIndex = subIndex; 
           menuState = MENU_PARAMS_EDIT; 
@@ -204,18 +186,36 @@ void handleMenuInput(int delta) {
       break;
 
     case MENU_PARAMS_EDIT:
-      if(bk) { menuState = MENU_PARAMS; break; }
-      if(up || dn) {
+      if (bk) { 
+        saveParams();
+        menuState = MENU_PARAMS; 
+        break; 
+      }
+      if (dn) {
         if (editIndex < 5) {
           float *fVal = getParamFloatPtr(editIndex);
-          if (fVal) *fVal = constrain(up ? *fVal + 0.05f : *fVal - 0.05f, 0.0f, 99.0f);
+          if (fVal) *fVal += 0.05f;
         } else {
-          int step = (editIndex >= 7 && editIndex <= 10) ? 10 : 1;
-          int iVal = getParamInt(editIndex);
-          setParamInt(editIndex, up ? iVal + step : iVal - step);
+          int val = getParamInt(editIndex);
+          setParamInt(editIndex, val + 1);
         }
       }
-      if(sel){ pendingSaveParams = true; menuState = MENU_PARAMS; }
+      if (up) {
+        if (editIndex < 5) {
+          float *fVal = getParamFloatPtr(editIndex);
+          if (fVal) {
+            *fVal -= 0.05f;
+            if (*fVal < 0.0f) *fVal = 0.0f;
+          }
+        } else {
+          int val = getParamInt(editIndex);
+          setParamInt(editIndex, val - 1);
+        }
+      }
+      if (sel) {
+        saveParams();
+        menuState = MENU_PARAMS;
+      }
       break;
 
     case MENU_CHUAN_STEPS:
@@ -223,13 +223,13 @@ void handleMenuInput(int delta) {
       if (up) selectedStepIdx = (selectedStepIdx - 1 + 18) % 18;
       if (dn) selectedStepIdx = (selectedStepIdx + 1) % 18;
       if (sel) {
-        editStepField = 0; // Starts with Speed
+        editStepField = 0; // Edit Speed
         menuState = MENU_CHUAN_EDIT_STEP;
       }
       break;
 
     case MENU_CHUAN_EDIT_STEP:
-      if (bk) { pendingSaveParams = true; menuState = MENU_CHUAN_STEPS; break; }
+      if (bk) { saveParams(); menuState = MENU_CHUAN_STEPS; break; }
       if (up || dn) {
         if (editStepField == 0) {
           chuanSteps[selectedStepIdx].speed = constrain(up ? chuanSteps[selectedStepIdx].speed + 1 : chuanSteps[selectedStepIdx].speed - 1, -255, 255);
@@ -239,68 +239,68 @@ void handleMenuInput(int delta) {
       }
       if (sel) {
         if (editStepField == 0) {
-          editStepField = 1; // Transition from Speed to TimeSec
+          editStepField = 1; // Transition to TimeSec
         } else {
-          pendingSaveParams = true; // Save changes to Flash
-          menuState = MENU_CHUAN_STEPS; // Confirm & Return to list
+          saveParams();
+          menuState = MENU_CHUAN_STEPS;
         }
       }
       break;
 
-    case MENU_TEST2_STEPS:
+    case MENU_DANHNHANH_STEPS:
       if (bk) { menuState = MENU_PARAMS; break; }
-      if (up) selectedStepIdx = (selectedStepIdx - 1 + 19) % 19;
-      if (dn) selectedStepIdx = (selectedStepIdx + 1) % 19;
+      if (up) selectedStepIdx = (selectedStepIdx - 1 + 16) % 16;
+      if (dn) selectedStepIdx = (selectedStepIdx + 1) % 16;
       if (sel) {
         editStepField = 0;
-        menuState = MENU_TEST2_EDIT_STEP;
+        menuState = MENU_DANHNHANH_EDIT_STEP;
       }
       break;
 
-    case MENU_TEST2_EDIT_STEP:
-      if (bk) { pendingSaveParams = true; menuState = MENU_TEST2_STEPS; break; }
+    case MENU_DANHNHANH_EDIT_STEP:
+      if (bk) { saveParams(); menuState = MENU_DANHNHANH_STEPS; break; }
       if (up || dn) {
         if (editStepField == 0) {
-          test2Steps[selectedStepIdx].speed = constrain(up ? test2Steps[selectedStepIdx].speed + 1 : test2Steps[selectedStepIdx].speed - 1, -255, 255);
+          danhNhanhSteps[selectedStepIdx].speed = constrain(up ? danhNhanhSteps[selectedStepIdx].speed + 1 : danhNhanhSteps[selectedStepIdx].speed - 1, -255, 255);
         } else {
-          test2Steps[selectedStepIdx].timeSec = constrain(up ? test2Steps[selectedStepIdx].timeSec + 0.1f : test2Steps[selectedStepIdx].timeSec - 0.1f, 0.1f, 60.0f);
+          danhNhanhSteps[selectedStepIdx].timeSec = constrain(up ? danhNhanhSteps[selectedStepIdx].timeSec + 0.1f : danhNhanhSteps[selectedStepIdx].timeSec - 0.1f, 0.1f, 60.0f);
         }
       }
       if (sel) {
         if (editStepField == 0) {
           editStepField = 1;
         } else {
-          pendingSaveParams = true;
-          menuState = MENU_TEST2_STEPS;
+          saveParams();
+          menuState = MENU_DANHNHANH_STEPS;
         }
       }
       break;
 
-    case MENU_TEST3_STEPS:
+    case MENU_KHOIDONG_STEPS:
       if (bk) { menuState = MENU_PARAMS; break; }
       if (up) selectedStepIdx = (selectedStepIdx - 1 + 10) % 10;
       if (dn) selectedStepIdx = (selectedStepIdx + 1) % 10;
       if (sel) {
         editStepField = 0;
-        menuState = MENU_TEST3_EDIT_STEP;
+        menuState = MENU_KHOIDONG_EDIT_STEP;
       }
       break;
 
-    case MENU_TEST3_EDIT_STEP:
-      if (bk) { pendingSaveParams = true; menuState = MENU_TEST3_STEPS; break; }
+    case MENU_KHOIDONG_EDIT_STEP:
+      if (bk) { saveParams(); menuState = MENU_KHOIDONG_STEPS; break; }
       if (up || dn) {
         if (editStepField == 0) {
-          test3Steps[selectedStepIdx].speed = constrain(up ? test3Steps[selectedStepIdx].speed + 1 : test3Steps[selectedStepIdx].speed - 1, -255, 255);
+          khoiDongSteps[selectedStepIdx].speed = constrain(up ? khoiDongSteps[selectedStepIdx].speed + 1 : khoiDongSteps[selectedStepIdx].speed - 1, -255, 255);
         } else {
-          test3Steps[selectedStepIdx].timeSec = constrain(up ? test3Steps[selectedStepIdx].timeSec + 0.1f : test3Steps[selectedStepIdx].timeSec - 0.1f, 0.1f, 60.0f);
+          khoiDongSteps[selectedStepIdx].timeSec = constrain(up ? khoiDongSteps[selectedStepIdx].timeSec + 0.1f : khoiDongSteps[selectedStepIdx].timeSec - 0.1f, 0.1f, 60.0f);
         }
       }
       if (sel) {
         if (editStepField == 0) {
           editStepField = 1;
         } else {
-          pendingSaveParams = true;
-          menuState = MENU_TEST3_STEPS;
+          saveParams();
+          menuState = MENU_KHOIDONG_STEPS;
         }
       }
       break;
@@ -330,7 +330,7 @@ void handleMenuInput(int delta) {
         else if (activeCompProgram == 1) btnC2_target = assignSubIndex;
         else if (activeCompProgram == 2) btnC3_target = assignSubIndex;
         else if (activeCompProgram == 3) btnC4_target = assignSubIndex;
-        pendingSaveParams = true; 
+        saveParams();
         menuState = MENU_COMP;    
       }
       if(bk) menuState = MENU_COMP; 
@@ -401,7 +401,7 @@ void updateLCD() {
           if (i < 5) {
             float *fVal = getParamFloatPtr(i);
             snprintf(buf, 21, "%s: %.2f", paramDefs[i].name, fVal ? *fVal : 0.0f);
-          } else if (i < 16) {
+          } else if (i < 10) {
             snprintf(buf, 21, "%s: %d", paramDefs[i].name, getParamInt(i));
           } else {
             snprintf(buf, 21, "%s", paramDefs[i].name);
@@ -455,14 +455,14 @@ void updateLCD() {
       break;
     }
 
-    case MENU_TEST2_STEPS: {
+    case MENU_DANHNHANH_STEPS: {
       int scroll = (selectedStepIdx >= VISIBLE_ROWS) ? selectedStepIdx - VISIBLE_ROWS + 1 : 0;
-      lcdLine(0, "=TEST 2 STEPS (19)=");
+      lcdLine(0, "=D.NHANH STEPS (16)=");
       for (int r = 0; r < VISIBLE_ROWS; r++) {
         int i = r + scroll;
-        if (i < 19) {
+        if (i < 16) {
           bool isSel = (i == selectedStepIdx);
-          snprintf(buf, 21, "B%02d: Spd%4d T%4.1fs", i + 1, test2Steps[i].speed, test2Steps[i].timeSec);
+          snprintf(buf, 21, "B%02d: Spd%4d T%4.1fs", i + 1, danhNhanhSteps[i].speed, danhNhanhSteps[i].timeSec);
           String s = isSel ? ">" : " ";
           s += String(buf);
           lcdLine(r + 1, s);
@@ -473,22 +473,22 @@ void updateLCD() {
       break;
     }
 
-    case MENU_TEST2_EDIT_STEP: {
-      snprintf(buf, 21, "=EDIT TEST2 STEP %d=", selectedStepIdx + 1); lcdLine(0, buf);
-      snprintf(buf, 21, "%sSpeed: %d", (editStepField == 0) ? ">" : " ", test2Steps[selectedStepIdx].speed); lcdLine(1, buf);
-      snprintf(buf, 21, "%sTimeSec: %.1fs", (editStepField == 1) ? ">" : " ", test2Steps[selectedStepIdx].timeSec); lcdLine(2, buf);
+    case MENU_DANHNHANH_EDIT_STEP: {
+      snprintf(buf, 21, "=EDIT D.NHANH STEP %d=", selectedStepIdx + 1); lcdLine(0, buf);
+      snprintf(buf, 21, "%sSpeed: %d", (editStepField == 0) ? ">" : " ", danhNhanhSteps[selectedStepIdx].speed); lcdLine(1, buf);
+      snprintf(buf, 21, "%sTimeSec: %.1fs", (editStepField == 1) ? ">" : " ", danhNhanhSteps[selectedStepIdx].timeSec); lcdLine(2, buf);
       lcdLine(3, "[SEL]:Tiep/Luu [BK]:Luu");
       break;
     }
 
-    case MENU_TEST3_STEPS: {
+    case MENU_KHOIDONG_STEPS: {
       int scroll = (selectedStepIdx >= VISIBLE_ROWS) ? selectedStepIdx - VISIBLE_ROWS + 1 : 0;
-      lcdLine(0, "=TEST 3 STEPS (10)=");
+      lcdLine(0, "=K.DONG STEPS (10)=");
       for (int r = 0; r < VISIBLE_ROWS; r++) {
         int i = r + scroll;
         if (i < 10) {
           bool isSel = (i == selectedStepIdx);
-          snprintf(buf, 21, "B%02d: Spd%4d T%4.1fs", i + 1, test3Steps[i].speed, test3Steps[i].timeSec);
+          snprintf(buf, 21, "B%02d: Spd%4d T%4.1fs", i + 1, khoiDongSteps[i].speed, khoiDongSteps[i].timeSec);
           String s = isSel ? ">" : " ";
           s += String(buf);
           lcdLine(r + 1, s);
@@ -499,10 +499,10 @@ void updateLCD() {
       break;
     }
 
-    case MENU_TEST3_EDIT_STEP: {
-      snprintf(buf, 21, "=EDIT TEST3 STEP %d=", selectedStepIdx + 1); lcdLine(0, buf);
-      snprintf(buf, 21, "%sSpeed: %d", (editStepField == 0) ? ">" : " ", test3Steps[selectedStepIdx].speed); lcdLine(1, buf);
-      snprintf(buf, 21, "%sTimeSec: %.1fs", (editStepField == 1) ? ">" : " ", test3Steps[selectedStepIdx].timeSec); lcdLine(2, buf);
+    case MENU_KHOIDONG_EDIT_STEP: {
+      snprintf(buf, 21, "=EDIT K.DONG STEP %d=", selectedStepIdx + 1); lcdLine(0, buf);
+      snprintf(buf, 21, "%sSpeed: %d", (editStepField == 0) ? ">" : " ", khoiDongSteps[selectedStepIdx].speed); lcdLine(1, buf);
+      snprintf(buf, 21, "%sTimeSec: %.1fs", (editStepField == 1) ? ">" : " ", khoiDongSteps[selectedStepIdx].timeSec); lcdLine(2, buf);
       lcdLine(3, "[SEL]:Tiep/Luu [BK]:Luu");
       break;
     }

@@ -58,9 +58,9 @@ extern volatile bool menuLongPressFlag;
 extern bool btnShortPress;
 extern bool btnLongPress;
 
-extern TestStepConfig test2Steps[19];
-extern TestStepConfig test3Steps[10];
 extern TestStepConfig chuanSteps[18];
+extern TestStepConfig danhNhanhSteps[16];
+extern TestStepConfig khoiDongSteps[10];
 
 void sendToMega(String cmd);
 void cmdMove(int vx, int vy, int w);
